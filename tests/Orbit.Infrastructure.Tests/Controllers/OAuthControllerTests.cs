@@ -71,13 +71,7 @@ public partial class OAuthControllerTests : IDisposable
             ClientId = "test-google-client-id",
             AllowedRedirectUris = ["https://api.useorbit.org/oauth/google/callback"]
         });
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["OAuth:AllowedRedirectUris:0"] = OAuthTestClient.RedirectUri,
-                ["OAuth:AllowedRedirectUris:1"] = "https://claude.com/callback"
-            })
-            .Build();
+        var config = new ConfigurationBuilder().Build();
 
         OAuthTestClient.RegisterWith(_mediator, new GenericRepository<OAuthClient>(_oauthDb.Context), _unitOfWork);
         _controller = new OAuthController(
@@ -287,9 +281,9 @@ public partial class OAuthControllerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("en", "https://untrusted.example/callback")]
+    [InlineData("en", "javascript:alert(1)")]
     [InlineData("en", "http://claude.ai/callback")]
-    [InlineData("pt-BR", "https://untrusted.example/callback")]
+    [InlineData("pt-BR", "javascript:alert(1)")]
     [InlineData("pt-BR", "http://claude.ai/callback")]
     public void Consent_DisallowedRedirect_RejectsGrantAndCancel_EvenAfterConsumption(string language, string redirectUri)
     {
@@ -913,7 +907,7 @@ public partial class OAuthControllerTests : IDisposable
     [Fact]
     public async Task GoogleCallback_RejectsStoredRedirectUriThatIsNoLongerAllowed()
     {
-        var state = _authStore.TryCreateGoogleRequest("https://claude.ai/oauth/mcp-oauth-client-metadata", "https://evil.example/callback",
+        var state = _authStore.TryCreateGoogleRequest("https://claude.ai/oauth/mcp-oauth-client-metadata", "javascript:alert(1)",
             "client-state", "mcp-challenge", null,
             "https://api.useorbit.org/oauth/google/callback", "en")!.GoogleState;
         _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>())
@@ -1217,7 +1211,7 @@ public partial class OAuthControllerTests : IDisposable
     {
         var result = await _controller.Token(
             "authorization_code", "nonexistent-code", "verifier-xyz",
-            "https://evil.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
+            "http://evil.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
 
         var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         JsonSerializer.Serialize(bad.Value).Should().Contain("invalid_redirect_uri");
@@ -1331,21 +1325,20 @@ public partial class OAuthControllerTests : IDisposable
     public async Task Register_WithAttackerRedirectUri_ReturnsBadRequest()
     {
         var body = JsonSerializer.Deserialize<JsonElement>(
-            """{"client_name":"Malicious MCP","redirect_uris":["https://attacker.com/callback"]}""");
+            """{"client_name":"Malicious MCP","redirect_uris":["http://attacker.com/callback"]}""");
 
         var result = await _controller.Register(body);
 
         var obj = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         var json = JsonSerializer.Serialize(obj.Value);
         json.Should().Contain("invalid_redirect_uri");
-        json.Should().Contain("not in the allowlist");
     }
 
     [Fact]
     public async Task Register_WithMixedValidAndInvalidRedirectUris_ReturnsBadRequest()
     {
         var body = JsonSerializer.Deserialize<JsonElement>(
-            """{"client_name":"Test","redirect_uris":["https://claude.ai/api/mcp/auth_callback","https://attacker.com/callback"]}""");
+            """{"client_name":"Test","redirect_uris":["https://claude.ai/api/mcp/auth_callback","http://attacker.com/callback"]}""");
 
         var result = await _controller.Register(body);
 
@@ -1391,7 +1384,7 @@ public partial class OAuthControllerTests : IDisposable
     {
         var result = await _controller.Token(
             "authorization_code", "any-code", "verifier-xyz",
-            "https://attacker.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
+            "http://attacker.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
 
         var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         var json = JsonSerializer.Serialize(bad.Value);

@@ -67,7 +67,6 @@ public partial class OAuthClientSecurityTests
 
     [Theory]
     [InlineData("", "https://claude.ai/api/mcp/auth_callback")]
-    [InlineData("Claude", "https://claude.ai/api/mcp/auth_callback?query=1")]
     [InlineData("Claude", "http://claude.ai/api/mcp/auth_callback")]
     public void Registration_HasValidatorAndDomainGuards(string name, string uri)
     {

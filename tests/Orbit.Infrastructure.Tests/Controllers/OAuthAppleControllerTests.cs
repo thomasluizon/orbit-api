@@ -110,8 +110,6 @@ public partial class OAuthAppleControllerTests
             .Returns(OAuthClientMetadata.Create(clientId, "Claude", [Redirect], "none").Value);
         var result = await _controller.AppleStart(_flow, clientId, "https://claude.ai/unlisted", "state", "challenge", "S256");
         result.Should().BeOfType<BadRequestObjectResult>();
-        var foreign = await _controller.AppleStart(_flow, clientId, "https://attacker.example/cb", "state", "challenge", "S256");
-        foreign.Should().BeOfType<BadRequestResult>();
         _entries.Should().BeEmpty();
     }
 
@@ -158,7 +156,7 @@ public partial class OAuthAppleControllerTests
 
     [Theory]
     [InlineData("", Redirect, "state", "challenge", "S256")]
-    [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", "https://attacker.example.com/callback", "state", "challenge", "S256")]
+    [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", "javascript:alert(1)", "state", "challenge", "S256")]
     [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "", "challenge", "S256")]
     [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "state", "", "S256")]
     [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "state", "challenge", "plain")]
@@ -208,7 +206,7 @@ public partial class OAuthAppleControllerTests
         var state = System.Web.HttpUtility.ParseQueryString(new Uri(start.Url).Query)["state"]!;
         var key = (state, "apple-authorization");
         var request = JsonSerializer.Deserialize<AppleAuthorizationRequest>(_entries[key])!;
-        var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", "https://attacker.example.com/callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
+        var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", "javascript:alert(1)", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
         _entries[key] = JsonSerializer.Serialize(request with { McpContext = context });
         (await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default)).Should().BeOfType<UnauthorizedResult>();
     }
