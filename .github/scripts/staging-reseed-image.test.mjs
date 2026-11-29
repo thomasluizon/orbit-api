@@ -9,7 +9,9 @@ const root = resolve(import.meta.dirname, "../..")
 const workflow = readFileSync(join(root, ".github/workflows/staging-reseed.yml"), "utf8")
 const step = workflow.split("      - name: Deploy the staging API and wait for that deploy\n")[1].split("\n      - name:")[0]
 const script = step.split("        run: |\n")[1].replace(/^          /gm, "")
-const image = "ghcr.io/thomasluizon/orbit-api@sha256:" + "a".repeat(64)
+const owner = "Example-Owner"
+const imageRepository = `ghcr.io/${owner.toLowerCase()}/orbit-api`
+const image = `${imageRepository}@sha256:` + "a".repeat(64)
 const deploy = { id: "dep-image-reseed", image: { ref: image }, status: "live" }
 
 function replay(t, { live = [{ deploy }], post = deploy, http = 201, statuses = ["live"] } = {}) {
@@ -36,7 +38,7 @@ if (args.includes("--write-out")) process.stdout.write(${JSON.stringify(String(h
   const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
     cwd: root, encoding: "utf8", timeout: 5000,
     env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, RENDER_API_KEY: "test-key",
-      TF_VAR_staging_api_service_id: "srv-image-reseed" },
+      GITHUB_REPOSITORY_OWNER: owner, TF_VAR_staging_api_service_id: "srv-image-reseed" },
   })
   assert.ifError(result.error)
   return { ...result, ...JSON.parse(readFileSync(statePath)) }
@@ -53,7 +55,14 @@ test("reseed redeploys the current immutable image without requiring a Git commi
 })
 
 test("reseed rejects a mutable image or missing live image before posting", t => {
-  for (const live of [[], [{ deploy: { id: deploy.id } }], [{ deploy: { ...deploy, image: { ref: "ghcr.io/thomasluizon/orbit-api:main" } } }]]) {
+  const otherOwner = image.replace(owner.toLowerCase(), "other-owner")
+  const prefixOnly = image.replace("/orbit-api@", "/orbit-api-extra@")
+  for (const ref of [`${imageRepository}:main`, otherOwner, prefixOnly, `${image}0`]) {
+    const result = replay(t, { live: [{ deploy: { ...deploy, image: { ref } } }] })
+    assert.notEqual(result.status, 0, ref)
+    assert.equal(result.calls.filter(args => args.includes("POST")).length, 0)
+  }
+  for (const live of [[], [{ deploy: { id: deploy.id } }]]) {
     const result = replay(t, { live })
     assert.notEqual(result.status, 0)
     assert.equal(result.calls.filter(args => args.includes("POST")).length, 0)

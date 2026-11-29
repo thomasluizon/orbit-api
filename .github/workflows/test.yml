@@ -166,8 +166,8 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
           dotnet sonarscanner begin \
-            /k:"thomasluizon_orbit-api" \
-            /o:"thomasluizon" \
+            /k:"${{ vars.SONAR_PROJECT_KEY || 'thomasluizon_orbit-api' }}" \
+            /o:"${{ vars.SONAR_ORGANIZATION || 'thomasluizon' }}" \
             /d:sonar.token="${SONAR_TOKEN}" \
             /d:sonar.cs.opencover.reportsPaths="**/coverage.opencover.xml" \
             /d:sonar.javascript.lcov.reportPaths="coverage/web-plan.lcov,coverage/staging-pinger.lcov,coverage/production-plan.lcov" \
