@@ -88,6 +88,22 @@ public class OAuthConsentPageTests
         page.Should().Contain(chatLabel).And.NotContain("Astra");
     }
 
+    [Fact]
+    public void Render_ShowsTheClientIdHostAndTheRedirectHostForADocumentClient()
+    {
+        var entry = new ConsentEntry(Guid.NewGuid(), "challenge", "https://app.example.net/cb",
+            "https://client.example.org/meta.json", "state", null, "en", null, "Example");
+        OAuthConsentPage.Render("ticket", entry).Should().Contain("Example · client.example.org → app.example.net");
+    }
+
+    [Fact]
+    public void Render_ShowsOnlyTheRedirectHostForARegisteredClient()
+    {
+        var entry = new ConsentEntry(Guid.NewGuid(), "challenge", "https://app.example.net/cb",
+            Guid.NewGuid().ToString(), "state", null, "en", null, "Example");
+        OAuthConsentPage.Render("ticket", entry).Should().Contain("Example · app.example.net<").And.NotContain("→");
+    }
+
     private static string Render(string language, IReadOnlyList<string>? scopes = null) =>
         OAuthConsentPage.Render("ticket", Entry(language, scopes));
 

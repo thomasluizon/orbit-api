@@ -55,7 +55,7 @@ public partial class OAuthControllerTests
     {
         var (verifier, challenge) = GeneratePkce();
         var code = _authStore.CreateCode(UserId, challenge, OAuthTestClient.RedirectUri, OAuthTestClient.ClientId);
-        AssertInvalidGrant(await _controller.Token("authorization_code", code, verifier, "https://claude.com/callback",
+        AssertInvalidGrant(await _controller.Token("authorization_code", code, verifier, "https://claude.ai/other-callback",
             default, client_id: OAuthTestClient.ClientId));
         await AssertNoKeyAdded();
     }
