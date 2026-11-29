@@ -26,7 +26,7 @@ public sealed class BadHabitParentSlipMcpTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Mcp_LogAndUnlog_DerivesParentThroughSharedTools(bool bulk)
+    public async Task Mcp_LogChildren_LeavesParentUnloggedAndUnlogRemovesConfirmedSlip(bool bulk)
     {
         var userId = Guid.NewGuid();
         var today = new DateOnly(2026, 10, 20);
@@ -99,9 +99,14 @@ public sealed class BadHabitParentSlipMcpTests
             (await mcp.LogHabit(user, second.Id.ToString())).AsText();
         }
         (await context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync())
-            .Should().ContainSingle().Which.IsSlip.Should().BeTrue();
+            .Should().BeEmpty();
         (await mcp.BulkLogHabits(user, $"{first.Id},{second.Id}")).AsText();
-        (await context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync()).Should().ContainSingle();
+        (await context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync()).Should().BeEmpty();
+
+        (await mcp.BulkLogHabits(user, parent.Id.ToString())).AsText();
+        (await mcp.BulkLogHabits(user, parent.Id.ToString())).AsText();
+        (await context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync())
+            .Should().ContainSingle().Which.IsSlip.Should().BeTrue();
 
         (await mcp.UnlogHabit(user, first.Id.ToString())).AsText();
 
