@@ -82,6 +82,19 @@ test('rejects image-only drift on the guarded env group', () => {
   plan.resource_drift[0].address = 'render_env_group.production_api'
   assert.ok(checkProductionPlan(plan).some(issue => issue.includes('drift detected on render_env_group.production_api')))
 })
+test('accepts a no-op Turnstile widget and rejects a mode drift on it', () => {
+  const widget = plan => plan.resource_changes.find(item => item.address === 'cloudflare_turnstile_widget.orbit')
+  assert.deepEqual(checkProductionPlan(clean()), [])
+  const drift = clean()
+  drift.resource_drift = [structuredClone(widget(drift))]
+  drift.resource_drift[0].change.before.mode = 'managed'
+  drift.resource_drift[0].change.actions = ['update']
+  assert.deepEqual(checkProductionPlan(drift), ['Production drift detected on cloudflare_turnstile_widget.orbit'])
+  const pending = clean()
+  widget(pending).change.before.mode = 'managed'
+  widget(pending).change.actions = ['update']
+  assert.deepEqual(checkProductionPlan(pending), ['Unexpected production change to cloudflare_turnstile_widget.orbit'])
+})
 test('rejects missing resources and changed shutdown or sender even on a no-op plan', () => {
   const missing = clean()
   missing.resource_changes.pop()

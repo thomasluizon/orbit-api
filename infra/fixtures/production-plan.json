@@ -104,6 +104,44 @@
         },
         "after_unknown": {}
       }
+    },
+    {
+      "address": "cloudflare_turnstile_widget.orbit",
+      "change": {
+        "actions": [
+          "update"
+        ],
+        "before": {
+          "account_id": "29945c90bc934c629c8e5a11cbfd146b",
+          "bot_fight_mode": false,
+          "clearance_level": "no_clearance",
+          "domains": [
+            "app.useorbit.org",
+            "api.useorbit.org",
+            "useorbit.org"
+          ],
+          "mode": "managed",
+          "name": "Orbit",
+          "offlabel": false,
+          "region": "world",
+          "sitekey": "0x4AAAAAAFFnQPq2Te1_XZ94"
+        },
+        "after": {
+          "account_id": "29945c90bc934c629c8e5a11cbfd146b",
+          "bot_fight_mode": false,
+          "clearance_level": "no_clearance",
+          "domains": [
+            "app.useorbit.org",
+            "api.useorbit.org",
+            "useorbit.org"
+          ],
+          "mode": "invisible",
+          "name": "Orbit",
+          "offlabel": false,
+          "region": "world",
+          "sitekey": "0x4AAAAAAFFnQPq2Te1_XZ94"
+        }
+      }
     }
   ]
 }

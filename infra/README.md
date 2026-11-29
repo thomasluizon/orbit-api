@@ -192,9 +192,9 @@ An exception for one migration names the rule, the measured row count, the expec
 
 ## Production plan monitor
 
-The production infrastructure plan workflow runs daily and on manual dispatch from `main`. Its environment `render-operations` assumes the role `orbit-production-plan`. It refreshes only the guarded services and the API environment group, with their dependency graph, and never applies. It publishes no plan and no state.
+The production infrastructure plan workflow runs daily and on manual dispatch from `main`. Its environment `render-operations` assumes the role `orbit-production-plan`. It refreshes only the guarded services, the API environment group and the Turnstile widget, with their dependency graph, and never applies. It publishes no plan and no state.
 
-The job fails on a guarded change or drift, on a different sender, and on a shutdown delay other than 300 seconds. A configuration change needs a reviewed targeted apply first. Each release deploys a digest outside Terraform, so it causes refresh drift on `runtime_source.image.digest` and `runtime_source.image.tag`. The production checker accepts a web service drift only on those two attributes.
+The job fails on a guarded change or drift, including a drift of the widget `mode`, on a different sender, and on a shutdown delay other than 300 seconds. A configuration change needs a reviewed targeted apply first. Each release deploys a digest outside Terraform, so it causes refresh drift on `runtime_source.image.digest` and `runtime_source.image.tag`. The production checker accepts a web service drift only on those two attributes.
 
 Apply `aws_iam_role.production_plan` and `aws_iam_role_policy.production_plan` with targets before the workflow can assume the role. The role does not grant `s3:ListTagsForResource`, so CloudTrail records an expected `AccessDenied` for each bucket. The provider then uses `s3:GetBucketTagging`.
 

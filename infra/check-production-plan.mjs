@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkPlan as checkWebPlan } from './check-web-plan.mjs'
 
-const guarded = new Set(['render_web_service.production_api', 'render_web_service.production_web', 'render_env_group.production_api'])
+const guarded = new Set(['render_web_service.production_api', 'render_web_service.production_web', 'render_env_group.production_api', 'cloudflare_turnstile_widget.orbit'])
 /**
  * Release workflows deploy image digests outside Terraform, so Render reports them as refresh drift.
  * Paths come from the render-oss/render 1.9.1 schema, where `runtime_source.image` is single-nested.
@@ -26,6 +26,7 @@ function checkValues(address, change) {
     return change?.before?.max_shutdown_delay_seconds === 300 && change?.after?.max_shutdown_delay_seconds === 300
       ? [] : [`Shutdown delay must remain 300 seconds on ${address}`]
   }
+  if (!address.startsWith('render_env_group.')) return []
   return ['before', 'after']
     .filter(side => change?.[side]?.env_vars?.Ses__FromEmail?.value !== 'Orbit <contact@useorbit.org>')
     .map(side => `Production Ses__FromEmail differs from the reviewed sender (${side})`)
