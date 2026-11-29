@@ -12,7 +12,12 @@ test('production plan waits for credential provisioning and runs only on main wi
   assert.match(workflow, /environment: render-operations/)
   assert.match(workflow, /role-to-assume: arn:aws:iam::713285551626:role\/orbit-production-plan/)
   assert.match(workflow, /-lock=false/)
-  for (const address of ['render_web_service.production_api', 'render_web_service.production_web', 'render_env_group.production_api']) assert.ok(workflow.includes(`-target=${address}`))
+  for (const address of [
+    'render_web_service.production_api', 'render_web_service.production_web', 'render_env_group.production_api',
+    'render_static_site.landing', 'render_static_site.staging_landing', 'cloudflare_dns_record.existing', 'cloudflare_dns_record.staging',
+    'cloudflare_dns_record.ses_dkim', 'cloudflare_dns_record.ses_mail_from_mx', 'cloudflare_dns_record.ses_mail_from_spf',
+    'cloudflare_turnstile_widget.orbit', 'cloudflare_workers_script.staging_assetlinks', 'cloudflare_workers_route.staging_assetlinks',
+  ]) assert.ok(workflow.includes(`-target=${address}`))
   assert.match(workflow, /show -json .*\| node infra\/check-web-plan.mjs/)
   assert.match(workflow, /show -json .*\| node infra\/check-production-plan.mjs/)
   assert.doesNotMatch(workflow, /upload-artifact|terraform .* apply|tee |cat .*plan/)
@@ -54,4 +59,23 @@ test('plan role grants only reads with one state object and bounded provider dep
   assert.doesNotMatch(role, /:(?:Put|Delete|Create|Update|Send|Tag|Untag|Attach|Detach|AssumeRole)\w*"/)
   assert.match(role, /kms:ViaService/)
   assert.match(role, /kms:EncryptionContext:PARAMETER_ARN/)
+})
+test('plan credentials grant each read that a targeted refresh makes', () => {
+  const cloudflareReads = {
+    cloudflare_dns_record: 'Zone DNS Read',
+    cloudflare_turnstile_widget: 'Account Turnstile Read',
+    cloudflare_workers_route: 'Zone Workers Routes Read',
+    cloudflare_workers_script: 'Account Workers Scripts Read',
+  }
+  const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8')
+  const token = readme.match(/`CLOUDFLARE_READ_ONLY_API_TOKEN` \(([^)]+)\)/)[1]
+  const types = new Set([...workflow.matchAll(/-target=(cloudflare_\w+)\./g)].map(match => match[1]))
+  for (const type of types) {
+    assert.ok(cloudflareReads[type], `${type} needs a mapped Cloudflare read permission`)
+    assert.ok(token.includes(cloudflareReads[type]), `The read-only token must list ${cloudflareReads[type]} for ${type}`)
+  }
+  const identity = oidc.split('  statement {').find(statement => statement.includes('aws_sesv2_email_identity.orbit'))
+  for (const action of ['ses:GetEmailIdentity', 'ses:ListTagsForResource']) {
+    assert.ok(identity.includes(`"${action}"`), `The SES identity refresh needs ${action}`)
+  }
 })
