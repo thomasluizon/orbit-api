@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Orbit.Api.OAuth;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Services;
+using Orbit.Domain.Models;
 
 namespace Orbit.Api.Controllers;
 
@@ -18,7 +19,7 @@ public partial class OAuthController
     {
         if (string.IsNullOrWhiteSpace(client_id) || client_id.Length > 1024 || string.IsNullOrEmpty(state) || state.Length > 2048
             || string.IsNullOrEmpty(code_challenge) || code_challenge.Length > 128 || code_challenge_method != "S256"
-            || !IsRedirectUriAllowed(redirect_uri))
+            || !OAuthRedirectUri.IsValid(redirect_uri))
             return BadRequest();
         var scopes = RequestedScopes(scope);
         if (scopes is null)
@@ -51,7 +52,7 @@ public partial class OAuthController
         if (result.IsFailure)
             return Unauthorized();
         var context = JsonSerializer.Deserialize<ConsentEntry>(result.Value.Request.McpContext!);
-        if (context is null || !IsRedirectUriAllowed(context.RedirectUri))
+        if (context is null || !OAuthRedirectUri.IsValid(context.RedirectUri))
             return Unauthorized();
         var client = await ValidateClientAsync(context.ClientId, context.RedirectUri, cancellationToken);
         if (client.Error is not null)
