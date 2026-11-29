@@ -57,13 +57,13 @@ Render provider v1.9.1 always sends `MaintenanceMode` in the web service update 
 
 ## Staging API image source
 
-`render_web_service.staging_api` declares the public image `ghcr.io/thomasluizon/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
+`render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
 
-The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/thomasluizon/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
+The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/<GHCR_OWNER>/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
 
 ## Production API image source
 
-`render_web_service.production_api` keeps the imported service `srv-d6tc2isr85hc739bf75g`, named `orbit-api`. It keeps the `starter` plan, the `ohio` region, the domain `api.useorbit.org`, `/health`, and a shutdown delay of 300 seconds. It pulls the public image `ghcr.io/thomasluizon/orbit-api`. `production_api_digest` seeds the image, and `.github/workflows/release.yml` owns later releases. The service has no Render build and no pre-deploy command.
+`render_web_service.production_api` keeps the imported service `srv-d6tc2isr85hc739bf75g`, named `orbit-api`. It keeps the `starter` plan, the `ohio` region, the domain `api.useorbit.org`, `/health`, and a shutdown delay of 300 seconds. It pulls the public image `ghcr.io/<GHCR_OWNER>/orbit-api`. `production_api_digest` seeds the image, and `.github/workflows/release.yml` owns later releases. The service has no Render build and no pre-deploy command.
 
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
@@ -105,7 +105,7 @@ The manual Release workflow of `orbit-ui-mobile` deploys the web images. Terrafo
 
 With Render provider v1.9.1, a refreshed digest image path also fills a computed image tag. On a web service update, the provider builds an image reference from the planned tag and ignores the digest. Run `terraform -chdir=infra show -json local.tfplan | node infra/check-web-plan.mjs` on the saved plan before each local apply. The guard blocks an update, a replacement, or a deletion of a web service, and it names the changed attributes. For a deliberate change, apply the reviewed plan as an exception. Then redeploy the approved digest through `orbit-ui-mobile` and verify the live `imagePath`.
 
-After each apply, read the live `imagePath` of each web service with `GET https://api.render.com/v1/services/<service-id>`. It must equal `ghcr.io/thomasluizon/orbit-web@sha256:<approved digest>`. Do not use the Terraform digest variables as the expected value. If an image differs, stop the applies and redeploy the approved digest.
+After each apply, read the live `imagePath` of each web service with `GET https://api.render.com/v1/services/<service-id>`. It must equal `ghcr.io/<GHCR_OWNER>/orbit-web@sha256:<approved digest>`. Do not use the Terraform digest variables as the expected value. If an image differs, stop the applies and redeploy the approved digest.
 
 Render provider v1.9.1 requests a deploy after each service update. Set `RENDER_SKIP_DEPLOY_AFTER_SERVICE_UPDATE=true` for each targeted apply that updates a service ([provider source](https://github.com/render-oss/terraform-provider-render/blob/v1.9.1/internal/provider/provider.go#L249)). Cancel a deploy that starts, unless it is an intended release of the same commit.
 

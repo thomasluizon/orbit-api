@@ -18,7 +18,10 @@ data "aws_iam_policy_document" "staging_reseed_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:thomasluizon/orbit-api:environment:render-operations"]
+      values = [
+        "repo:thomasluizon/orbit-api:environment:render-operations",
+        "repo:orbit-habits@362779983/orbit-api@1151866757:environment:render-operations",
+      ]
     }
   }
 }

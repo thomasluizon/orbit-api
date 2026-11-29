@@ -112,3 +112,31 @@ run "empty_database_allow_list_rejected" {
   }
   expect_failures = [render_postgres.production]
 }
+
+run "image_owner_follows_variable" {
+  command = plan
+  variables {
+    ghcr_owner = "orbit-habits"
+  }
+  plan_options {
+    target = [render_web_service.production_api, render_web_service.production_web]
+  }
+  assert {
+    condition = alltrue([
+      render_web_service.production_api.runtime_source.image.image_url == "ghcr.io/orbit-habits/orbit-api",
+      render_web_service.production_web.runtime_source.image.image_url == "ghcr.io/orbit-habits/orbit-web",
+    ])
+    error_message = "The production image paths must use the ghcr_owner variable."
+  }
+}
+
+run "image_owner_rejects_capitals" {
+  command = plan
+  variables {
+    ghcr_owner = "Orbit-Habits"
+  }
+  plan_options {
+    target = [render_web_service.production_api]
+  }
+  expect_failures = [var.ghcr_owner]
+}
