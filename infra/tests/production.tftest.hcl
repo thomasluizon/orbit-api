@@ -135,5 +135,8 @@ run "image_owner_rejects_capitals" {
   variables {
     ghcr_owner = "Orbit-Habits"
   }
+  plan_options {
+    target = [render_web_service.production_api]
+  }
   expect_failures = [var.ghcr_owner]
 }
