@@ -54,8 +54,11 @@ test('Sonar imports coverage generated for the production plan checker', () => {
 test('plan role grants only reads with one state object and bounded provider dependencies', () => {
   const role = oidc.split('resource "aws_iam_role" "production_plan"')[1]
   assert.match(role, /assume_role_policy = data.aws_iam_policy_document.staging_reseed_trust.json/)
-  assert.match(oidc, /repo:thomasluizon\/orbit-api:environment:render-operations/)
-  assert.match(oidc, /repo:orbit-habits\/orbit-api:environment:render-operations/)
+  const subjects = oidc.match(/githubusercontent\.com:sub"\s*values\s*=\s*\[([^\]]*)\]/)[1].match(/"[^"]+"/g).map(value => value.slice(1, -1))
+  assert.deepEqual(subjects, [
+    'repo:thomasluizon/orbit-api:environment:render-operations',
+    'repo:orbit-habits@362779983/orbit-api@1151866757:environment:render-operations',
+  ], 'A transfer after 2026-07-15 moves the repository to the immutable subject with the owner ID and the repository ID')
   assert.match(role, /actions\s*=\s*\["s3:GetObject"\]\s*resources\s*=\s*\["arn:aws:s3:::orbit-terraform-state-713285551626\/render\/terraform.tfstate"\]/)
   assert.doesNotMatch(role, /:(?:Put|Delete|Create|Update|Send|Tag|Untag|Attach|Detach|AssumeRole)\w*"/)
   assert.match(role, /kms:ViaService/)
