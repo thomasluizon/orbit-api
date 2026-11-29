@@ -60,3 +60,22 @@ test('plan role grants only reads with one state object and bounded provider dep
   assert.match(role, /kms:ViaService/)
   assert.match(role, /kms:EncryptionContext:PARAMETER_ARN/)
 })
+test('plan credentials grant each read that a targeted refresh makes', () => {
+  const cloudflareReads = {
+    cloudflare_dns_record: 'Zone DNS Read',
+    cloudflare_turnstile_widget: 'Account Turnstile Read',
+    cloudflare_workers_route: 'Zone Workers Routes Read',
+    cloudflare_workers_script: 'Account Workers Scripts Read',
+  }
+  const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8')
+  const token = readme.match(/`CLOUDFLARE_READ_ONLY_API_TOKEN` \(([^)]+)\)/)[1]
+  const types = new Set([...workflow.matchAll(/-target=(cloudflare_\w+)\./g)].map(match => match[1]))
+  for (const type of types) {
+    assert.ok(cloudflareReads[type], `${type} needs a mapped Cloudflare read permission`)
+    assert.ok(token.includes(cloudflareReads[type]), `The read-only token must list ${cloudflareReads[type]} for ${type}`)
+  }
+  const identity = oidc.split('  statement {').find(statement => statement.includes('aws_sesv2_email_identity.orbit'))
+  for (const action of ['ses:GetEmailIdentity', 'ses:ListTagsForResource']) {
+    assert.ok(identity.includes(`"${action}"`), `The SES identity refresh needs ${action}`)
+  }
+})

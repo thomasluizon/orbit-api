@@ -198,7 +198,7 @@ The job fails on a guarded change or drift, on a different sender, and on a shut
 
 Apply `aws_iam_role.production_plan` and `aws_iam_role_policy.production_plan` with targets before the workflow can assume the role. The role does not grant `s3:ListTagsForResource`, so CloudTrail records an expected `AccessDenied` for each bucket. The provider then uses `s3:GetBucketTagging`.
 
-The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (Account Turnstile Read), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, with the four digest variables and the non-empty `production_postgres_ip_allow_list`. A pull request runs mock-provider Terraform tests and never receives these credentials.
+The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (Account Turnstile Read, Account Workers Scripts Read, Zone DNS Read and Zone Workers Routes Read), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, with the four digest variables and the non-empty `production_postgres_ip_allow_list`. A pull request runs mock-provider Terraform tests and never receives these credentials.
 
 ## Landing content security policy
 
