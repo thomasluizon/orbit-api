@@ -25,6 +25,7 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_ONLY_API_TOKEN }}
       TF_IN_AUTOMATION: 'true'
+      GHCR_OWNER: ${{ vars.GHCR_OWNER }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,6 +53,7 @@ jobs:
           test -n "$RENDER_API_KEY"
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$PRODUCTION_PLAN_TFVARS"
+          if [ -n "$GHCR_OWNER" ]; then export TF_VAR_ghcr_owner="${GHCR_OWNER,,}"; fi
           printf '%s' "$PRODUCTION_PLAN_TFVARS" > "$plan_dir/inputs.tfvars.json"
           if ! terraform -chdir=infra init -input=false -no-color > "$plan_dir/init.log" 2>&1; then
             echo '::error::Production plan initialization failed; verify the read-only role and state access'

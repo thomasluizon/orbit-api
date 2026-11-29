@@ -55,10 +55,23 @@ test('plan role grants only reads with one state object and bounded provider dep
   const role = oidc.split('resource "aws_iam_role" "production_plan"')[1]
   assert.match(role, /assume_role_policy = data.aws_iam_policy_document.staging_reseed_trust.json/)
   assert.match(oidc, /repo:thomasluizon\/orbit-api:environment:render-operations/)
+  assert.match(oidc, /repo:orbit-habits\/orbit-api:environment:render-operations/)
   assert.match(role, /actions\s*=\s*\["s3:GetObject"\]\s*resources\s*=\s*\["arn:aws:s3:::orbit-terraform-state-713285551626\/render\/terraform.tfstate"\]/)
   assert.doesNotMatch(role, /:(?:Put|Delete|Create|Update|Send|Tag|Untag|Attach|Detach|AssumeRole)\w*"/)
   assert.match(role, /kms:ViaService/)
   assert.match(role, /kms:EncryptionContext:PARAMETER_ARN/)
+})
+test('image paths take the owner from ghcr_owner and the plan passes GHCR_OWNER in lowercase', () => {
+  for (const file of ['production.tf', 'staging.tf']) {
+    const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+    const paths = [...source.matchAll(/image_url\s*=\s*"([^"]+)"/g)].map(match => match[1])
+    assert.equal(paths.length, 2, file)
+    for (const path of paths) assert.match(path, /^ghcr\.io\/\$\{var\.ghcr_owner\}\/orbit-(api|web)$/, file)
+  }
+  const variables = readFileSync(new URL('./variables.tf', import.meta.url), 'utf8')
+  assert.match(variables, /variable "ghcr_owner" \{[^}]*default\s*=\s*"thomasluizon"/)
+  assert.match(workflow, /GHCR_OWNER: \$\{\{ vars\.GHCR_OWNER \}\}/)
+  assert.match(workflow, /if \[ -n "\$GHCR_OWNER" \]; then export TF_VAR_ghcr_owner="\$\{GHCR_OWNER,,\}"; fi/)
 })
 test('plan credentials grant each read that a targeted refresh makes', () => {
   const cloudflareReads = {
