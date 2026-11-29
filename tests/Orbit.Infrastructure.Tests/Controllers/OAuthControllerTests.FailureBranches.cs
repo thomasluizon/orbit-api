@@ -141,11 +141,7 @@ public partial class OAuthControllerTests
     [Fact]
     public async Task Token_ExchangeForAnotherClient_RevokesOnlyItsOwnAndLegacyKeys()
     {
-        var registered = (ObjectResult)await _controller.Register(JsonSerializer.SerializeToElement(new
-        {
-            client_name = "Other MCP",
-            redirect_uris = new[] { "https://claude.com/callback" }
-        }));
+        var registered = (ObjectResult)await _controller.Register(JsonSerializer.SerializeToElement(new { client_name = "Other MCP", redirect_uris = new[] { "https://claude.com/callback" } }));
         var otherClientId = JsonSerializer.SerializeToElement(registered.Value).GetProperty("client_id").GetString()!;
         var claudeKey = ConnectorKey(OAuthTestClient.ClientId);
         var sameClientKey = ConnectorKey(otherClientId);
@@ -164,8 +160,7 @@ public partial class OAuthControllerTests
         legacyKey.IsRevoked.Should().BeTrue();
     }
 
-    private static ApiKey ConnectorKey(string clientId) => ApiKey.Create(UserId, "Claude.ai", ["read_habits"],
-        oauthFamilyId: Guid.NewGuid(), oauthClientId: clientId).Value.Entity;
+    private static ApiKey ConnectorKey(string clientId) => ApiKey.Create(UserId, "Claude.ai", ["read_habits"], oauthFamilyId: Guid.NewGuid(), oauthClientId: clientId).Value.Entity;
 
     private static void AssertInvalidGrant(IActionResult result) => JsonSerializer.SerializeToElement(
         result.Should().BeOfType<BadRequestObjectResult>().Subject.Value).GetProperty("error").GetString().Should().Be("invalid_grant");

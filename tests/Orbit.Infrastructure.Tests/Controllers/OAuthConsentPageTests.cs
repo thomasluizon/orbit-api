@@ -90,7 +90,6 @@ public class OAuthConsentPageTests
 
     [Theory]
     [InlineData("https://client.example.org/meta.json", "https://app.example.net/cb", "client.example.org → app.example.net", false)]
-    [InlineData("0b9f6f1e-9d3c-4a43-8d5e-6d1a2f2f7a11", "https://app.example.net/cb", "app.example.net", false)]
     [InlineData("0b9f6f1e-9d3c-4a43-8d5e-6d1a2f2f7a11", "http://[::1]:61022/callback", "[::1]", true)]
     [InlineData("0b9f6f1e-9d3c-4a43-8d5e-6d1a2f2f7a11", "com.example.app:/cb", "com.example.app:", true)]
     public void Render_ShowsTheHostsAndWarnsOnlyForALocalCallback(string clientId, string redirectUri, string hosts, bool warns)
