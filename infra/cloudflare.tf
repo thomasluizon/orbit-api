@@ -54,6 +54,11 @@ locals {
       type    = "TXT"
       content = "google-site-verification=4iacJ0j3y289KCVOwfHpXbgmteF2Zj5OVtCFMA8pTVE"
     }
+    github_org_verification_txt = {
+      name    = "_gh-orbit-habits-o.useorbit.org"
+      type    = "TXT"
+      content = "7f385c07bd"
+    }
     google_dkim_txt = {
       name = "google._domainkey.useorbit.org"
       type = "TXT"
