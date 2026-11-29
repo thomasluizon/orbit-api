@@ -46,7 +46,7 @@ verify_image_source() (
 render_deploy() (
   set -euo pipefail
   service_name=$1
-  image_url="ghcr.io/thomasluizon/orbit-api@$IMAGE_DIGEST"
+  image_url="ghcr.io/${IMAGE_OWNER:?IMAGE_OWNER must hold the lowercase repository owner}/orbit-api@$IMAGE_DIGEST"
   payload=$(jq -cn --arg image "$image_url" '{imageUrl: $image}')
   response_file=$(mktemp)
   trap 'rm -f "$response_file"' EXIT
