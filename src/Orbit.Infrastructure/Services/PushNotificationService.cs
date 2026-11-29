@@ -259,7 +259,7 @@ public partial class PushNotificationService(
             if (outcome != WebPushAttemptOutcome.Retry)
                 return false;
 
-            await Task.Delay(BaseDelayMs << attempt, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(BaseDelayMs << attempt), _time, ct);
         }
         return false;
     }
