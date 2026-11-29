@@ -493,31 +493,29 @@ public partial class OAuthController(
     {
         if (access is not ("read_only" or "requested"))
             return BadRequest(new { error = "invalid_request" });
-        var pending = authStore.ReadPendingConsent(ticket);
-        if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
-            return BadRequest(new { error = MissingStateError });
-        var client = await ValidateClientAsync(pending.Entry.ClientId, pending.Entry.RedirectUri, ct);
-        if (client.Error is not null)
-            return InvalidGoogleState();
-        var consent = authStore.ConsumePendingConsent(ticket);
-        if (consent is null || !OAuthRedirectUri.IsValid(consent.Entry.RedirectUri))
-            return InvalidGoogleState();
-        if (consent.IsConsumed)
-            return CompletedConsent(consent.Entry.Language);
-        var entry = consent.Entry;
-        var readOnly = access == "read_only";
-        var scopes = entry.Scopes ?? AgentScopes.ClaudeDefaultScopes;
-        if (readOnly)
-            scopes = scopes.Where(scope => scope.StartsWith("read_", StringComparison.Ordinal) || scope == AgentScopes.CatalogRead).ToArray();
-        var code = authStore.CreateCode(entry.UserId, entry.CodeChallenge, entry.RedirectUri,
-            entry.ClientId, entry.Nonce, scopes, readOnly);
-        return RedirectConsent(entry, "code", code);
+        return await CompleteConsentAsync(ticket, entry =>
+        {
+            var readOnly = access == "read_only";
+            var scopes = entry.Scopes ?? AgentScopes.ClaudeDefaultScopes;
+            if (readOnly)
+                scopes = scopes.Where(scope => scope.StartsWith("read_", StringComparison.Ordinal) || scope == AgentScopes.CatalogRead).ToArray();
+            var code = authStore.CreateCode(entry.UserId, entry.CodeChallenge, entry.RedirectUri,
+                entry.ClientId, entry.Nonce, scopes, readOnly);
+            return RedirectConsent(entry, "code", code);
+        }, ct);
     }
 
     [HttpPost("/oauth/consent/cancel")]
     [DistributedRateLimit("auth")]
     [Consumes("application/x-www-form-urlencoded")]
-    public async Task<IActionResult> CancelConsent([FromForm] string ticket, CancellationToken ct = default)
+    public async Task<IActionResult> CancelConsent([FromForm] string ticket, CancellationToken ct = default) =>
+        await CompleteConsentAsync(ticket, entry =>
+        {
+            LogOAuthConsentDenied(logger, entry.ClientId);
+            return RedirectConsent(entry, "error", "access_denied");
+        }, ct);
+
+    internal async Task<IActionResult> CompleteConsentAsync(string ticket, Func<ConsentEntry, IActionResult> complete, CancellationToken ct)
     {
         var pending = authStore.ReadPendingConsent(ticket);
         if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
@@ -528,10 +526,7 @@ public partial class OAuthController(
         var consent = authStore.ConsumePendingConsent(ticket);
         if (consent is null || !OAuthRedirectUri.IsValid(consent.Entry.RedirectUri))
             return InvalidGoogleState();
-        if (consent.IsConsumed)
-            return CompletedConsent(consent.Entry.Language);
-        LogOAuthConsentDenied(logger, consent.Entry.ClientId);
-        return RedirectConsent(consent.Entry, "error", "access_denied");
+        return consent.IsConsumed ? CompletedConsent(consent.Entry.Language) : complete(consent.Entry);
     }
 
     private RedirectResult RedirectConsent(ConsentEntry entry, string key, string value) =>
