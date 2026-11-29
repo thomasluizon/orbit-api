@@ -31,7 +31,7 @@ using Orbit.Infrastructure.Tests.Services;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class OAuthCimdControllerTests : IDisposable
+public partial class OAuthCimdControllerTests : IDisposable
 {
     private const string ClientId = OAuthClientMetadataServiceTests.ClientId;
     private const string RedirectUri = "https://claude.ai/api/mcp/auth_callback";
@@ -165,14 +165,6 @@ public class OAuthCimdControllerTests : IDisposable
         Error(await _controller.Token("authorization_code", code, Verifier, RedirectUri, default, client_id: ClientId))
             .Should().Be("invalid_redirect_uri");
         _minted.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task MetadataRedirectOutsideServerAllowlist_IsRejected()
-    {
-        _handler.Body = _handler.Body.Replace(RedirectUri, "https://claude.ai/unlisted");
-        Error(await Authorize(ClientId, "https://claude.ai/unlisted")).Should().Be("invalid_redirect_uri");
-        _db.Context.OAuthStates.Where(state => state.Kind != "browser").Should().BeEmpty();
     }
 
     [Fact]

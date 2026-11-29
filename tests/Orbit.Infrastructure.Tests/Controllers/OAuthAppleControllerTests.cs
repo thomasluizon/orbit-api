@@ -109,7 +109,9 @@ public partial class OAuthAppleControllerTests
         _metadata.GetAsync(clientId, Arg.Any<CancellationToken>())
             .Returns(OAuthClientMetadata.Create(clientId, "Claude", [Redirect], "none").Value);
         var result = await _controller.AppleStart(_flow, clientId, "https://claude.ai/unlisted", "state", "challenge", "S256");
-        result.Should().BeOfType<BadRequestResult>();
+        result.Should().BeOfType<BadRequestObjectResult>();
+        var foreign = await _controller.AppleStart(_flow, clientId, "https://attacker.example/cb", "state", "challenge", "S256");
+        foreign.Should().BeOfType<BadRequestResult>();
         _entries.Should().BeEmpty();
     }
 

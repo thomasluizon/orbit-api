@@ -56,7 +56,7 @@ form.addEventListener('submit', (event) => {
             .Select(label => $"<li>{BrandText(label)}</li>"));
         var items = string.Join("", scopes.Select(scope => $"<li><code>{WebUtility.HtmlEncode(scope)}</code></li>"));
         var clientDetails = entry.ClientName is null ? string.Empty
-            : $"<p class=\"body-line\" id=\"oauth-client\">{WebUtility.HtmlEncode(entry.ClientName)} · {WebUtility.HtmlEncode(new Uri(entry.RedirectUri).Host)}</p>";
+            : $"<p class=\"body-line\" id=\"oauth-client\">{WebUtility.HtmlEncode(entry.ClientName)} · {WebUtility.HtmlEncode(HostLine(entry))}</p>";
         return $$"""
 <!DOCTYPE html>
 <html lang="{{copy.Locale}}">
@@ -82,6 +82,14 @@ form.addEventListener('submit', (event) => {
 </script>
 </body></html>
 """;
+    }
+
+    private static string HostLine(ConsentEntry entry)
+    {
+        var redirectHost = new Uri(entry.RedirectUri).Host;
+        return OAuthClientMetadata.TryParseMetadataUrl(entry.ClientId, out var clientUri)
+            ? $"{clientUri.Host} → {redirectHost}"
+            : redirectHost;
     }
 
     private static string BrandText(string value) => WebUtility.HtmlEncode(value)

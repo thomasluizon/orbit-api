@@ -309,7 +309,7 @@ public partial class OAuthController(
         if (pending is null)
             return InvalidGoogleState();
 
-        if (!IsRedirectUriAllowed(pending.RedirectUri))
+        if (!IsRedirectUriAllowedFor(pending.ClientId, pending.RedirectUri))
             return InvalidGoogleState();
 
         var client = await ValidateClientAsync(pending.ClientId, pending.RedirectUri, ct);
@@ -402,7 +402,7 @@ public partial class OAuthController(
         if (grant_type != "authorization_code")
             return BadRequest(new { error = "unsupported_grant_type" });
 
-        if (redirect_uri is null || !IsRedirectUriAllowed(redirect_uri))
+        if (redirect_uri is null || !IsRedirectUriAllowedFor(client_id, redirect_uri))
             return BadRequest(new { error = InvalidRedirectUriError });
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(code_verifier))
             return BadRequest(new { error = "invalid_grant" });
@@ -500,7 +500,7 @@ public partial class OAuthController(
         if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
             return BadRequest(new { error = MissingStateError });
         var consent = authStore.ConsumePendingConsent(ticket);
-        if (consent is null || !IsRedirectUriAllowed(consent.Entry.RedirectUri))
+        if (consent is null || !IsRedirectUriAllowedFor(consent.Entry.ClientId, consent.Entry.RedirectUri))
             return InvalidGoogleState();
         if (consent.IsConsumed)
             return CompletedConsent(consent.Entry.Language);
@@ -523,7 +523,7 @@ public partial class OAuthController(
         if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
             return BadRequest(new { error = MissingStateError });
         var consent = authStore.ConsumePendingConsent(ticket);
-        if (consent is null || !IsRedirectUriAllowed(consent.Entry.RedirectUri))
+        if (consent is null || !IsRedirectUriAllowedFor(consent.Entry.ClientId, consent.Entry.RedirectUri))
             return InvalidGoogleState();
         if (consent.IsConsumed)
             return CompletedConsent(consent.Entry.Language);
