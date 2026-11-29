@@ -41,26 +41,25 @@ public partial class OAuthClientSecurityTests
         var url = JsonSerializer.SerializeToElement(verified.Value).GetProperty("redirectUrl").GetString()!;
         var ticket = System.Web.HttpUtility.ParseQueryString(new Uri("https://api.example.com" + url).Query)["ticket"]!;
         _controller.ControllerContext = new() { HttpContext = new DefaultHttpContext() };
-        Error(Act()).Should().Be("invalid_request");
+        Error(await Act()).Should().Be("invalid_request");
         await _controller.Authorize(request);
         _controller.Request.Headers.Cookie = _controller.Response.Headers.SetCookie.Last()!.Split(';')[0];
-        Error(Act()).Should().Be("invalid_request");
+        Error(await Act()).Should().Be("invalid_request");
         _store.ReadPendingConsent(ticket)!.IsConsumed.Should().BeFalse();
         _controller.Request.Headers.Cookie = originalCookie;
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
 
-        IActionResult Act() => action switch
+        async Task<IActionResult> Act() => action switch
         {
             "view" => _controller.Consent(ticket),
-            "cancel" => _controller.CancelConsent(ticket),
-            _ => _controller.GrantConsent(ticket, "requested")
+            "cancel" => await _controller.CancelConsent(ticket),
+            _ => await _controller.GrantConsent(ticket, "requested")
         };
     }
 
     [Fact]
     public async Task GoogleStart_InvalidProtocolStillValidatesClient()
     {
-        Error(await _controller.GoogleStart("unknown", RedirectUri, "state", "challenge", "plain"))
-            .Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(await _controller.GoogleStart("unknown", RedirectUri, "state", "challenge", "plain"));
     }
 }

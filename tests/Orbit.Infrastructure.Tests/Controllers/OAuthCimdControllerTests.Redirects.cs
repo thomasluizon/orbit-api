@@ -43,9 +43,9 @@ public partial class OAuthCimdControllerTests
     public async Task RegisteredClient_RedirectNotRegistered_IsRefusedWithNoRedirect(string registered, string requested)
     {
         var clientId = await Register(registered);
-        Error(await Authorize(clientId, requested)).Should().Be("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(await Authorize(clientId, requested));
         Error(await Verify(clientId, requested)).Should().Be("invalid_redirect_uri");
-        Error(await _controller.GoogleStart(clientId, requested, "state", Challenge(), "S256")).Should().Be("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(await _controller.GoogleStart(clientId, requested, "state", Challenge(), "S256"));
         var code = _store.CreateCode(UserId, Challenge(), requested, clientId);
         Error(await _controller.Token("authorization_code", code, Verifier, requested, default, client_id: clientId))
             .Should().Be("invalid_redirect_uri");
@@ -65,14 +65,14 @@ public partial class OAuthCimdControllerTests
             .GetProperty("error").GetString().Should().Be("invalid_redirect_uri");
         _db.Context.OAuthClients.Should().BeEmpty();
         _handler.Body = Document(redirectUri);
-        Error(await Authorize(AntigravityClientId, redirectUri)).Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(await Authorize(AntigravityClientId, redirectUri));
     }
 
     [Fact]
     public async Task DocumentClient_RedirectNotInTheDocument_IsNeverRedirectedTo()
     {
         _handler.Body = Document(AntigravityRedirect);
-        Error(await Authorize(AntigravityClientId, "https://antigravity.google:8443/oauth-callback")).Should().Be("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(await Authorize(AntigravityClientId, "https://antigravity.google:8443/oauth-callback"));
         _db.Context.OAuthStates.Where(state => state.Kind != "browser").Should().BeEmpty();
     }
 
@@ -86,7 +86,7 @@ public partial class OAuthCimdControllerTests
     {
         (await Authorize(clientId, redirectUri)).Should().BeOfType<ContentResult>();
         var ticket = Query(((OkObjectResult)await Verify(clientId, redirectUri)).Value!, "redirectUrl", "ticket");
-        var granted = _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>().Subject;
+        var granted = (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>().Subject;
         var code = QueryHelpers.ParseQuery(new Uri(granted.Url).Query)["code"].ToString();
         (await _controller.Token("authorization_code", code, Verifier, redirectUri, default, client_id: clientId))
             .Should().BeOfType<OkObjectResult>();

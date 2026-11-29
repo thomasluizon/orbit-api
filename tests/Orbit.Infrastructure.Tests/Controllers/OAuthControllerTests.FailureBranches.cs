@@ -96,7 +96,7 @@ public partial class OAuthControllerTests
         var url = JsonSerializer.SerializeToElement(response.Value).GetProperty("redirectUrl").GetString()!;
         var ticket = System.Web.HttpUtility.ParseQueryString(new Uri("https://api.example.com" + url).Query)["ticket"]!;
         _controller.Consent(ticket).Should().BeOfType<ContentResult>();
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
     }
 
     [Fact]
@@ -114,7 +114,7 @@ public partial class OAuthControllerTests
         _timeProvider.Advance(TimeSpan.FromMinutes(4));
         var ticket = System.Web.HttpUtility.ParseQueryString(new Uri("https://api.example.com" + response.Url).Query)["ticket"]!;
         _controller.Consent(ticket).Should().BeOfType<ContentResult>();
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
     }
 
     [Fact]

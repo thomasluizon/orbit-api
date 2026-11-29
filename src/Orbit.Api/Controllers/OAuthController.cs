@@ -152,7 +152,7 @@ public partial class OAuthController(
             return BadRequest(new { error = "invalid_scope" });
         var client = await ValidateClientAsync(request.ClientId, request.RedirectUri, ct);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
         BindBrowser(request.State);
         var language = ResolveLanguage();
         var errorMessage = request.GoogleError switch
@@ -264,7 +264,7 @@ public partial class OAuthController(
     {
         var client = await ValidateClientAsync(client_id, redirect_uri, HttpContext.RequestAborted);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
         if (string.IsNullOrEmpty(state)
             || string.IsNullOrEmpty(code_challenge)
             || code_challenge_method != "S256")
@@ -310,7 +310,7 @@ public partial class OAuthController(
 
         var client = await ValidateClientAsync(pending.ClientId, pending.RedirectUri, ct);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
 
         if (!IsBrowserBound(pending.ClientState, pending.BrowserBindingHash))
             return BadRequest(new { error = MissingStateError });
@@ -489,13 +489,16 @@ public partial class OAuthController(
     [HttpPost("/oauth/consent")]
     [DistributedRateLimit("auth")]
     [Consumes("application/x-www-form-urlencoded")]
-    public IActionResult GrantConsent([FromForm] string ticket, [FromForm] string access)
+    public async Task<IActionResult> GrantConsent([FromForm] string ticket, [FromForm] string access, CancellationToken ct = default)
     {
         if (access is not ("read_only" or "requested"))
             return BadRequest(new { error = "invalid_request" });
         var pending = authStore.ReadPendingConsent(ticket);
         if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
             return BadRequest(new { error = MissingStateError });
+        var client = await ValidateClientAsync(pending.Entry.ClientId, pending.Entry.RedirectUri, ct);
+        if (client.Error is not null)
+            return InvalidGoogleState();
         var consent = authStore.ConsumePendingConsent(ticket);
         if (consent is null || !OAuthRedirectUri.IsValid(consent.Entry.RedirectUri))
             return InvalidGoogleState();
@@ -514,11 +517,14 @@ public partial class OAuthController(
     [HttpPost("/oauth/consent/cancel")]
     [DistributedRateLimit("auth")]
     [Consumes("application/x-www-form-urlencoded")]
-    public IActionResult CancelConsent([FromForm] string ticket)
+    public async Task<IActionResult> CancelConsent([FromForm] string ticket, CancellationToken ct = default)
     {
         var pending = authStore.ReadPendingConsent(ticket);
         if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
             return BadRequest(new { error = MissingStateError });
+        var client = await ValidateClientAsync(pending.Entry.ClientId, pending.Entry.RedirectUri, ct);
+        if (client.Error is not null)
+            return InvalidGoogleState();
         var consent = authStore.ConsumePendingConsent(ticket);
         if (consent is null || !OAuthRedirectUri.IsValid(consent.Entry.RedirectUri))
             return InvalidGoogleState();
