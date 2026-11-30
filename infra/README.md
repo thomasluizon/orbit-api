@@ -87,7 +87,7 @@ Create each SecureString in SSM Parameter Store in `us-east-2` before the plan. 
 | `StagingEval__AccountIds` | Both API environments |
 | `AI__EvalApiKey` (optional) | Both API environments |
 | `REVIEW_ACCOUNT_CODE`, `REVIEW_ACCOUNT_EMAIL` | Production API only |
-| `TEST_ACCOUNTS` | Staging API only |
+| `TEST_ACCOUNTS` | Staging API only. Comma-separated `email:code` entries. An entry `email:code:pro` gives the account lifetime Pro at sign-in. |
 | `Stripe__ProProductId` and the four `Stripe__*PriceId*` keys (String parameters) | Staging API only |
 | `SENTRY_DSN` | Each web service |
 
