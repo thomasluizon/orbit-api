@@ -102,10 +102,10 @@ public sealed class ParentResolutionOfferService(
         if (args.TryGetProperty("revised_items", out _))
             return BulkHabitToolArguments.ParseRevisedDatedItems(args).Items ?? [];
         var dates = ResolveDates(op, args, today);
-        return dates.Count == 0 ? [] : ResolveBulkIds(args, habits).SelectMany(id => dates.Select(d => (id, d))).ToArray();
+        return dates.Length == 0 ? [] : ResolveBulkIds(args, habits).SelectMany(id => dates.Select(d => (id, d))).ToArray();
     }
 
-    private static IReadOnlyList<DateOnly> ResolveDates(string op, JsonElement args, DateOnly today)
+    private static DateOnly[] ResolveDates(string op, JsonElement args, DateOnly today)
     {
         if (op != "bulk_log_habits" || !args.TryGetProperty("dates", out var arr) || arr.ValueKind == JsonValueKind.Null)
             return [JsonArgumentParser.ParseDateOnly(args, "date") ?? today];
@@ -120,7 +120,7 @@ public sealed class ParentResolutionOfferService(
         return dates.ToArray();
     }
 
-    private static IReadOnlyList<Guid> ResolveBulkIds(JsonElement args, IReadOnlyList<Habit> habits)
+    private static Guid[] ResolveBulkIds(JsonElement args, IReadOnlyList<Habit> habits)
     {
         var owned = habits.Select(h => h.Id).ToHashSet();
         if (!args.TryGetProperty("filter", out var f) || f.ValueKind == JsonValueKind.Null)
@@ -148,7 +148,7 @@ public sealed class ParentResolutionOfferService(
     }
 
     private static ParentResolutionHabit ToHabit(Habit h, DateOnly date, DateOnly today, int weekStartDay,
-        HabitScheduleLogFacts facts, IReadOnlySet<Guid> resolved, bool skippedInOp)
+        HabitScheduleLogFacts facts, HashSet<Guid> resolved, bool skippedInOp)
     {
         var logged = facts.HasCompleted(h.Id, date, date);
         var skipped = !logged && IsSkipped(h, date, today, weekStartDay, facts, skippedInOp);

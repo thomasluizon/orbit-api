@@ -37,10 +37,10 @@ public sealed class ParentResolutionOfferServiceTests
         return habit;
     }
 
-    private Task<AgentExecuteOperationResponse> Run(string operation, string args, string locale = "en", AgentExecutionSurface surface = AgentExecutionSurface.Chat) =>
+    private Task<AgentExecuteOperationResponse> Run(string operation, string args, string locale = "en", AgentExecutionSurface surface = AgentExecutionSurface.Chat, IReadOnlyList<string>? dismissed = null) =>
         new ParentResolutionOfferService(_habits, Substitute.For<IGenericRepository<User>>(), _logs, _dates, _offers).AttachAsync(UserId,
             new PendingAgentOperationExecution(Guid.NewGuid(), AgentCapabilityIds.HabitsWrite, operation, JsonDocument.Parse(args).RootElement, surface, AgentConfirmationRequirement.FreshConfirmation),
-            new AgentClientContext(Locale: locale, SupportsParts: true, SupportsPendingOperationChanges: true, SupportsProactiveOffers: true, ConversationId: ConversationId),
+            new AgentClientContext(Locale: locale, SupportsParts: true, SupportsPendingOperationChanges: true, SupportsProactiveOffers: true, ConversationId: ConversationId, DismissedOfferKeys: dismissed),
             new AgentExecuteOperationResponse(new(operation, operation, AgentRiskClass.Destructive, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.Succeeded)),
             CancellationToken.None);
 
@@ -109,5 +109,46 @@ public sealed class ParentResolutionOfferServiceTests
 
         _days.Add(new(parent.Id, Day, 1, 0, true));
         (await ParentResolutionOfferService.IsCurrentAsync(UserId, fact, _habits, _logs, _dates, CancellationToken.None)).Should().BeFalse();
+    }
+
+    private static string J(string json) => json.Replace('\'', '"');
+
+    [Fact]
+    public async Task BulkArguments_ResolveEveryShapeTheToolsAccept()
+    {
+        var parent = Add("Morning routine");
+        var child = Add("Drink water", parent.Id);
+        _days.Add(new(child.Id, Day, 1, 0, true));
+        _habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(_ => _all);
+        var ids = $"'habit_ids':['{child.Id}']";
+        foreach (var args in new[] { $"{{{ids},'dates':['2026-11-30']}}", $"{{'revised_items':[{{'habit_id':'{child.Id}','date':'2026-11-30'}}]}}", "{'filter':{'all':true}}" })
+            (await Run("bulk_log_habits", J(args))).NextAction!.EntityId.Should().Be(parent.Id);
+        foreach (var args in new[] { $"{{{ids},'dates':['bad']}}", $"{{{ids},'dates':[]}}", "{'filter':{'tag':'none'}}", "{'filter':{'all':true,'habit_ids':['x']}}", "{'habit_ids':'x'}", "[]" })
+            (await Run("bulk_log_habits", J(args))).NextAction.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ClientDismissedKeys_AreStoredAndAFailingStoreKeepsTheResponse()
+    {
+        var parent = Add("Morning routine");
+        var child = Add("Drink water", parent.Id);
+        _days.Add(new(child.Id, Day, 1, 0, true));
+        _offers.IssueAsync(UserId, ConversationId, Arg.Any<AiOfferFact>(), Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("store down")));
+
+        (await Run("log_habit", J($"{{'habit_id':'{child.Id}'}}"), dismissed: ["other"])).NextAction.Should().BeNull();
+        await _offers.Received(1).DismissAsync(UserId, ConversationId, Arg.Is<IReadOnlyList<string>>(keys => keys.Single() == "other"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task NonRecurringChildren_CountThroughTheirOwnSchedule()
+    {
+        var parent = Add("Morning routine");
+        var skipped = Habit.Create(new(HabitSchedule.Recurring, UserId, "Call mom", FrequencyUnit.Day, 1, Day, ParentHabitId: parent.Id)).Value;
+        var general = Habit.Create(new(HabitSchedule.General, UserId, "Stretch", null, null, Day, ParentHabitId: parent.Id)).Value;
+        var flexible = Habit.Create(new(HabitSchedule.Flexible, UserId, "Run", FrequencyUnit.Week, 3, Day, ParentHabitId: parent.Id)).Value;
+        _all.AddRange([skipped, general, flexible]);
+        _days.AddRange([new(skipped.Id, Day, 0, 1, true), new(general.Id, Day, 1, 0, true), new(flexible.Id, Day, 1, 0, true)]);
+
+        (await Run("skip_habit", J($"{{'habit_id':'{skipped.Id}'}}"))).NextAction!.Label.Should().Be("Log Morning routine too");
     }
 }
