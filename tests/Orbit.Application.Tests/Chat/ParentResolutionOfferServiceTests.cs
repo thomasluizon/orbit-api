@@ -114,6 +114,19 @@ public sealed class ParentResolutionOfferServiceTests
     private static string J(string json) => json.Replace('\'', '"');
 
     [Fact]
+    public async Task CombinedChanges_OfferTheParentOfASkipMember()
+    {
+        var parent = Add("Morning routine");
+        var (logged, skipped) = (Add("Drink water", parent.Id), Add("Read", parent.Id));
+        _days.AddRange([new(logged.Id, Day, 1, 0, true), new(skipped.Id, Day, 0, 1, true)]);
+        string Member(string op, Guid id) => $"{{'PendingOperationId':'{Guid.NewGuid()}','OperationId':'{op}','Arguments':{{'habit_id':'{id}'}},'PreviewFingerprint':'f'}}";
+
+        var response = await Run(AccountChangeSet.OperationName, J($"{{'operations':[{Member("update_habit", logged.Id)},{Member("skip_habit", skipped.Id)}]}}"));
+
+        (response.NextAction?.Label).Should().Be("Log Morning routine too");
+    }
+
+    [Fact]
     public async Task BulkArguments_ResolveEveryShapeTheToolsAccept()
     {
         var parent = Add("Morning routine");

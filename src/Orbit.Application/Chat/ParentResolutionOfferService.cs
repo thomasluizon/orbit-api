@@ -27,12 +27,12 @@ public sealed class ParentResolutionOfferService(
         AgentClientContext? clientContext, AgentExecuteOperationResponse response, CancellationToken ct)
     {
         if (execution.Surface != AgentExecutionSurface.Chat || response.Operation.Status != AgentOperationStatus.Succeeded
-            || execution.OperationId is not ("log_habit" or "bulk_log_habits" or "skip_habit" or "bulk_skip_habits")
+            || Targets(execution) is not { Length: > 0 } targets
             || !ProactiveProposal.Enabled(clientContext))
             return response;
         try
         {
-            var action = await IssueFirstReadyAsync(userId, execution, clientContext!, ct);
+            var action = await IssueFirstReadyAsync(userId, targets, clientContext!, ct);
             return action is null ? response : response with { NextAction = action };
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -54,25 +54,29 @@ public sealed class ParentResolutionOfferService(
             && ParentResolutionOffer.Revision(ready, date) == selected.Revision;
     }
 
-    private async Task<AiNextAction?> IssueFirstReadyAsync(Guid userId, PendingAgentOperationExecution execution,
+    private static (string Op, JsonElement Args)[] Targets(PendingAgentOperationExecution e) =>
+        (e.OperationId == AccountChangeSet.OperationName ? (AccountChangeSet.Read(e.Arguments) ?? []).Select(m => (m.OperationId, m.Arguments))
+            : [(e.OperationId, e.Arguments)]).Where(t => t.Item1 is "log_habit" or "bulk_log_habits" or "skip_habit" or "bulk_skip_habits").ToArray();
+
+    private async Task<AiNextAction?> IssueFirstReadyAsync(Guid userId, (string Op, JsonElement Args)[] targets,
         AgentClientContext clientContext, CancellationToken ct)
     {
         var conversationId = clientContext.ConversationId!.Value;
         if (clientContext.DismissedOfferKeys is { Count: > 0 } keys)
             await offerStore.DismissAsync(userId, conversationId, keys, ct);
         var today = await userDateService.GetUserTodayAsync(userId, ct);
-        var habits = await LoadUserHabitsAsync(userId, execution.Arguments, ct);
-        var items = ResolveItems(execution.OperationId, execution.Arguments, habits, today);
-        if (items.Count == 0) return null;
-        var isSkip = execution.OperationId is "skip_habit" or "bulk_skip_habits";
+        var habits = await LoadUserHabitsAsync(userId, targets.Select(t => t.Args), ct);
+        var items = targets.SelectMany(t => ResolveItems(t.Op, t.Args, habits, today)
+            .Select(i => (i.HabitId, i.Date, Skip: t.Op.Contains("skip", StringComparison.Ordinal)))).ToArray();
+        if (items.Length == 0) return null;
         var dismissed = await offerStore.DismissedAsync(userId, conversationId, ct);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, ct);
         var snapshots = new Dictionary<DateOnly, IReadOnlyList<ParentResolutionHabit>>();
-        foreach (var (habitId, date) in items)
+        foreach (var (habitId, date, _) in items)
         {
             if (!snapshots.TryGetValue(date, out var snapshot))
             {
-                var skipped = isSkip ? items.Where(i => i.Date == date).Select(i => i.HabitId).ToHashSet() : null;
+                var skipped = items.Where(i => i.Skip && i.Date == date).Select(i => i.HabitId).ToHashSet();
                 snapshots[date] = snapshot = await BuildSnapshotAsync(habits, date, today, weekStartDay, scheduleLogReader, skipped, ct);
             }
             if (snapshot.SingleOrDefault(h => h.Id == habitId) is not { } item || !(item.Logged || item.Skipped)) continue;
@@ -87,9 +91,9 @@ public sealed class ParentResolutionOfferService(
         return null;
     }
 
-    private Task<IReadOnlyList<Habit>> LoadUserHabitsAsync(Guid userId, JsonElement args, CancellationToken ct) =>
-        args.ValueKind == JsonValueKind.Object && args.TryGetProperty("filter", out var f) && f.ValueKind == JsonValueKind.Object
-            && f.TryGetProperty("tag", out var t) && t.ValueKind == JsonValueKind.String
+    private Task<IReadOnlyList<Habit>> LoadUserHabitsAsync(Guid userId, IEnumerable<JsonElement> targets, CancellationToken ct) =>
+        targets.Any(args => args.ValueKind == JsonValueKind.Object && args.TryGetProperty("filter", out var f) && f.ValueKind == JsonValueKind.Object
+            && f.TryGetProperty("tag", out var t) && t.ValueKind == JsonValueKind.String)
             ? habitRepository.FindAsync(h => h.UserId == userId && !h.IsDeleted, q => q.Include(h => h.Tags), ct)
             : habitRepository.FindAsync(h => h.UserId == userId && !h.IsDeleted, ct);
 
