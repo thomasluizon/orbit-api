@@ -35,8 +35,7 @@ public class AiController(
     IAgentOperationExecutor operationExecutor,
     PendingOperationRevisionService revisionService,
     IValidator<ResolveClarificationRequest> resolveClarificationValidator,
-    ILogger<AiController>? logger = null, IConversationPlanStore? plans = null,
-    ParentResolutionOfferService? parentOffers = null) : ControllerBase
+    ILogger<AiController>? logger = null, IConversationPlanStore? plans = null) : ControllerBase
 {
     [HttpGet("capabilities")]
     public Task<IActionResult> GetCapabilitiesMetadata(CancellationToken cancellationToken) =>
@@ -354,11 +353,6 @@ public class AiController(
             HttpContext.User.IsReadOnlyCredential(),
             request.ConfirmationToken,
             HttpContext.TraceIdentifier, ClientContext: request.ClientContext), cancellationToken);
-
-        if (parentOffers is not null && await parentOffers.OfferAsync(userId, pendingExecution.OperationId,
-                pendingExecution.Arguments, pendingExecution.Surface, result.Operation.Status, request.ClientContext,
-                cancellationToken) is { } nextAction)
-            result = result with { NextAction = nextAction };
 
         return Ok(result);
     }

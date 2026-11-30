@@ -56,7 +56,7 @@ public static class ParentResolutionOffer
         foreach (var child in children[parentId])
         {
             if (child.IsBad && !parentIsBad || !path.Add(child.Id)) continue;
-            var counts = child.IsGeneral || child.DueOrOverdue || child.Resolved;
+            var counts = child.IsGeneral || child.DueOrOverdue || child.Logged || child.Skipped;
             var skipped = child.Skipped && !child.Logged;
             if (counts)
                 total = total.Add(new Progress(child.Resolved ? 1 : 0, 1, child.Resolved && !skipped ? 1 : 0,

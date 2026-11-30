@@ -18021,16 +18021,6 @@
                 "$ref": "#/components/schemas/AstraPlan"
               }
             ]
-          },
-          "nextAction": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/AstraNextAction"
-              }
-            ]
           }
         }
       },
