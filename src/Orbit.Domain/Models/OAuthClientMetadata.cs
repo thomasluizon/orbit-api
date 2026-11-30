@@ -23,8 +23,7 @@ public sealed class OAuthClientMetadata
     {
         if (!IsMetadataUrl(clientId) || string.IsNullOrWhiteSpace(clientName)
             || clientName.Length > MaxClientNameLength || redirectUris is null || redirectUris.Count is < 1 or > 50
-            || redirectUris.Any(uri => !Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
-                || parsed.Scheme is not ("https" or "http") || parsed.UserInfo.Length != 0 || parsed.Fragment.Length != 0)
+            || redirectUris.Any(uri => !OAuthRedirectUri.IsValid(uri))
             || tokenEndpointAuthMethod is not (null or "none"))
             return Result.Failure<OAuthClientMetadata>("Invalid OAuth client metadata.");
         return Result.Success(new OAuthClientMetadata(clientId!, clientName, redirectUris));

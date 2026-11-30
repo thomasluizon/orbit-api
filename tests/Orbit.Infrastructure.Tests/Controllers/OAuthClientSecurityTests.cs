@@ -52,17 +52,17 @@ public partial class OAuthClientSecurityTests : IDisposable
             CodeChallenge = "challenge",
             CodeChallengeMethod = "S256"
         });
-        Error(result).Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ConsentPost_MissingBrowserCookie_DoesNotConsumeTicket(bool cancel)
+    public async Task ConsentPost_MissingBrowserCookie_DoesNotConsumeTicket(bool cancel)
     {
         var ticket = _store.CreatePendingConsent(new ConsentEntry(Guid.NewGuid(), "challenge", RedirectUri,
             "client", "state", null, "en", ClientName: "Claude"));
-        var result = cancel ? _controller.CancelConsent(ticket) : _controller.GrantConsent(ticket, "requested");
+        var result = cancel ? (await _controller.CancelConsent(ticket)) : (await _controller.GrantConsent(ticket, "requested"));
         Error(result).Should().Be("invalid_request");
         _store.ReadPendingConsent(ticket)!.IsConsumed.Should().BeFalse();
     }

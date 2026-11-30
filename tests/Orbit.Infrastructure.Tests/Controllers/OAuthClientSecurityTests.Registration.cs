@@ -11,13 +11,9 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 public partial class OAuthClientSecurityTests
 {
     [Theory]
-    [InlineData("https://claude.ai/anything")]
-    [InlineData("https://claude.ai:8443/api/mcp/auth_callback")]
-    [InlineData("https://claude.ai/api/mcp/auth_callback?query=1")]
     [InlineData("https://claude.ai/api/mcp/auth_callback#fragment")]
     [InlineData("https://user@claude.ai/api/mcp/auth_callback")]
-    [InlineData("https://claude.com/api/mcp/auth_callback")]
-    public async Task Register_UnlistedUri_IsRejectedWithoutPersisting(string uri)
+    public async Task Register_InvalidUriForm_IsRejectedWithoutPersisting(string uri)
     {
         (await _controller.Register(JsonSerializer.SerializeToElement(new { client_name = "Claude", redirect_uris = new[] { uri } })))
             .Should().BeOfType<BadRequestObjectResult>();
@@ -51,7 +47,7 @@ public partial class OAuthClientSecurityTests
         _controller.Request.Headers.Cookie = cookie.Split(';')[0] + "tampered";
         Error(_controller.Consent(ticket)).Should().Be("invalid_request");
         _controller.Request.Headers.Cookie = cookie.Split(';')[0];
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
     }
 
     [Theory]

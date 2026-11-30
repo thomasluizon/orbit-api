@@ -7,6 +7,7 @@ import { test } from "node:test"
 
 const root = resolve(import.meta.dirname, "../..")
 const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
+const owner = "example-owner"
 const sha = "430acd768ad4bf64ad7db2db4fb7be6a598ddae5"
 const id = "dep-dbeqnjlg1s2s73dg1l2g"
 const serviceId = "srv-dasotg8473hc739a5gjg"
@@ -94,7 +95,7 @@ fs.writeFileSync(statePath, JSON.stringify(state))
     env: {
       ...process.env, PATH: `${directory}:${process.env.PATH}`, RENDER_API_KEY: "test-key",
       RENDER_SERVICE_ID: serviceId, COMMIT_SHA: sha, RELEASE_BRANCH: "main",
-      GITHUB_OUTPUT: outputPath, IMAGE_DIGEST: "sha256:" + "a".repeat(64),
+      GITHUB_OUTPUT: outputPath, IMAGE_OWNER: owner, IMAGE_DIGEST: "sha256:" + "a".repeat(64),
     },
   })
   assert.ifError(result.error)
@@ -104,7 +105,7 @@ fs.writeFileSync(statePath, JSON.stringify(state))
 const job = "production"
 
 test("production: promotes an immutable image instead of requesting a Render build", t => {
-  const image = "ghcr.io/thomasluizon/orbit-api@sha256:" + "a".repeat(64)
+  const image = `ghcr.io/${owner}/orbit-api@sha256:` + "a".repeat(64)
   const deploy = { id, image: { ref: image, sha: "sha256:" + "a".repeat(64) }, status: "live" }
   const result = replay(t, job, { post: [response(deploy, 201)], poll: [response(deploy)] })
   assert.equal(result.status, 0, result.stdout + result.stderr)
@@ -120,9 +121,9 @@ for (const [name, entry] of [
   ["Git-backed service", response({ message: "imageUrl is not supported" }, 400)],
   ["server failure", response({}, 503)],
   ["lost response", transient],
-  ["wrong image", response({ id, image: { ref: "ghcr.io/thomasluizon/orbit-api:main" } }, 201)],
+  ["wrong image", response({ id, image: { ref: `ghcr.io/${owner}/orbit-api:main` } }, 201)],
   ["missing image", created],
-  ["missing identity", response({ image: { ref: "ghcr.io/thomasluizon/orbit-api@sha256:" + "a".repeat(64) } }, 201)],
+  ["missing identity", response({ image: { ref: `ghcr.io/${owner}/orbit-api@sha256:` + "a".repeat(64) } }, 201)],
 ]) {
   test(`${job}: ${name} stops without another POST or a status poll`, t => {
     const result = replay(t, job, { post: [entry] })
@@ -136,7 +137,7 @@ for (const [name, entry] of [
 
 for (const status of ["build_failed", "update_failed", "canceled"]) {
   test(`${job}: ${status} never records a successful release`, t => {
-    const image = "ghcr.io/thomasluizon/orbit-api@sha256:" + "a".repeat(64)
+    const image = `ghcr.io/${owner}/orbit-api@sha256:` + "a".repeat(64)
     const result = replay(t, job, {
       post: [response({ id, image: { ref: image } }, 201)], poll: [response({ id, status })],
     })
@@ -147,7 +148,7 @@ for (const status of ["build_failed", "update_failed", "canceled"]) {
 }
 
 test(`${job}: transient polling recovers and the final live image must match`, t => {
-  const image = "ghcr.io/thomasluizon/orbit-api@sha256:" + "a".repeat(64)
+  const image = `ghcr.io/${owner}/orbit-api@sha256:` + "a".repeat(64)
   const deploy = { id, image: { ref: image }, status: "live" }
   const result = replay(t, job, {
     post: [response(deploy, 201)], poll: [transient, response({ ...deploy, status: "update_in_progress" }), response(deploy)],

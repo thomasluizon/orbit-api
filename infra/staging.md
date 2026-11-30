@@ -6,6 +6,7 @@
 - [Staging reseed](#staging-reseed)
 - [Staging database access](#staging-database-access)
 - [Staging pinger](#staging-pinger)
+- [Staging App Links Worker](#staging-app-links-worker)
 
 ## Staging web hosts
 
@@ -41,11 +42,11 @@ The reseed workflow adds the public IPv4 `/32` of the runner to the allow list f
 To open local `psql` access, set `RENDER_API_KEY` and run this command from the repository root:
 
 ```sh
-STAGING_POSTGRES_ID="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)" \
-  bash .github/scripts/staging-postgres-access.sh operator-mac
+POSTGRES_ID="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)" \
+  bash .github/scripts/postgres-access.sh operator-mac
 ```
 
-The script needs `curl`, `jq`, and `python3`. It reads the public IPv4 address with `curl -4 https://api.ipify.org`. It replaces each entry that has the description `operator mac` with the new `/32`. It keeps the other entries and reads the list back from Render. Run it again after the address changes. Do not run it while a staging workflow runs, because a Render allow list update replaces the whole list.
+[README.md](README.md#production-database-access) uses the same script for production. The script needs `curl`, `jq`, and `python3`. It reads the public IPv4 address with `curl -4 https://api.ipify.org`. It replaces each entry that has the description `operator mac` with the new `/32`. It keeps the other entries and reads the list back from Render. Run it again after the address changes. Do not run it while a staging workflow runs, because a Render allow list update replaces the whole list.
 
 ## Staging pinger
 
@@ -58,3 +59,13 @@ The Worker sends `manual`, because Cloudflare accepts only `follow` and `manual`
 Use a targeted plan to deploy the Worker. The plan must change only `cloudflare_workers_script.staging_pinger` and `cloudflare_workers_cron_trigger.staging_pinger`. Stop if it includes another resource. The token in `CLOUDFLARE_API_TOKEN` needs the account permission Workers Scripts Write.
 
 The Worker writes a persisted log line for each invocation, with a sampling rate of 100 percent. Open **Workers & Pages > orbit-staging-pinger > Observability** and search for `staging-health-ping`. Each line has `scheduledAt`, `startedAt`, `outcome`, `status`, and `durationMs`. The outcome is `healthy`, `failed`, or `skipped-outside-window`. A failed line has an `error` string. A new cron schedule can need up to 15 minutes to take effect.
+
+## Staging App Links Worker
+
+The Cloudflare Worker `orbit-staging-assetlinks` answers `https://app-staging.useorbit.org/.well-known/assetlinks.json`. Its files are `infra/staging-assetlinks.tf` and `infra/workers/staging-assetlinks.mjs`. The route matches only that path. The live script has no compatibility date, so the resource sets none. A new date redeploys the Worker with other runtime behavior.
+
+The reason is ticket #1367. The staging origin sleeps, so it can fail the Android App Link check. The Worker answers that path from the Cloudflare edge and passes any other request to `fetch(request)`. It sets the header `X-Orbit-Association-Source: static-edge`.
+
+The Worker needs the proxy on the DNS record `app-staging`. Terraform sets `proxied = true` on that record only. Do not turn the proxy off, because the route then stops.
+
+The Worker holds a copy of `apps/web/public/.well-known/assetlinks.json` of orbit-ui-mobile. When that file changes, change the Worker in the same week. The production host `app.useorbit.org` serves the file from Render and needs no Worker.

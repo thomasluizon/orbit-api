@@ -88,6 +88,18 @@ public class OAuthConsentPageTests
         page.Should().Contain(chatLabel).And.NotContain("Astra");
     }
 
+    [Theory]
+    [InlineData("https://client.example.org/meta.json", "https://app.example.net/cb", "client.example.org → app.example.net", false)]
+    [InlineData("0b9f6f1e-9d3c-4a43-8d5e-6d1a2f2f7a11", "http://[::1]:61022/callback", "[::1]", true)]
+    [InlineData("0b9f6f1e-9d3c-4a43-8d5e-6d1a2f2f7a11", "com.example.app:/cb", "com.example.app:", true)]
+    public void Render_ShowsTheHostsAndWarnsOnlyForALocalCallback(string clientId, string redirectUri, string hosts, bool warns)
+    {
+        var entry = new ConsentEntry(Guid.NewGuid(), "challenge", redirectUri, clientId, "state", null, "en", null, "Example");
+        var page = OAuthConsentPage.Render("ticket", entry);
+        page.Should().Contain($"Example · {hosts}<");
+        page.Contains(OAuthConsentPage.LocalCallbackWarning("en"), StringComparison.Ordinal).Should().Be(warns);
+    }
+
     private static string Render(string language, IReadOnlyList<string>? scopes = null) =>
         OAuthConsentPage.Render("ticket", Entry(language, scopes));
 

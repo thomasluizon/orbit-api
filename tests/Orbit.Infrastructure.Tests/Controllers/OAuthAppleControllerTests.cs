@@ -75,11 +75,10 @@ public partial class OAuthAppleControllerTests
     }
 
     [Fact]
-    public async Task UnknownClient_AppleStart_IsInvalidClient()
+    public async Task UnknownClient_AppleStart_AnswersErrorPage()
     {
         var result = await _controller.AppleStart(_flow, "x", Redirect, "state", "challenge", "S256");
-        JsonSerializer.SerializeToElement(result.Should().BeOfType<BadRequestObjectResult>().Subject.Value)
-            .GetProperty("error").GetString().Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(result);
         _entries.Should().BeEmpty();
     }
 
@@ -109,7 +108,7 @@ public partial class OAuthAppleControllerTests
         _metadata.GetAsync(clientId, Arg.Any<CancellationToken>())
             .Returns(OAuthClientMetadata.Create(clientId, "Claude", [Redirect], "none").Value);
         var result = await _controller.AppleStart(_flow, clientId, "https://claude.ai/unlisted", "state", "challenge", "S256");
-        result.Should().BeOfType<BadRequestResult>();
+        OAuthTestClient.ErrorPage(result);
         _entries.Should().BeEmpty();
     }
 
@@ -146,7 +145,7 @@ public partial class OAuthAppleControllerTests
             CodeChallengeMethod = "S256"
         });
         _controller.Request.Headers.Cookie = _controller.Response.Headers.SetCookie.Last()!.Split(';')[0];
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<BadRequestObjectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<BadRequestObjectResult>();
         _controller.Request.Headers.Cookie = originalCookie;
         _controller.Response.Headers.Remove("Set-Cookie");
         _controller.Consent(ticket).Should().BeOfType<ContentResult>();
@@ -156,13 +155,20 @@ public partial class OAuthAppleControllerTests
 
     [Theory]
     [InlineData("", Redirect, "state", "challenge", "S256")]
-    [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", "https://attacker.example.com/callback", "state", "challenge", "S256")]
     [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "", "challenge", "S256")]
     [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "state", "", "S256")]
     [InlineData("https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "state", "challenge", "plain")]
     public async Task Start_InvalidAuthorizationRequest_Rejects(string client, string redirect, string state, string challenge, string method)
     {
         (await _controller.AppleStart(_flow, client, redirect, state, challenge, method)).Should().BeOfType<BadRequestResult>();
+        _entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Start_InvalidRedirectUri_AnswersErrorPage()
+    {
+        OAuthTestClient.ErrorPage(await _controller.AppleStart(_flow, "https://claude.ai/oauth/mcp-oauth-client-metadata",
+            "javascript:alert(1)", "state", "challenge", "S256"));
         _entries.Should().BeEmpty();
     }
 
@@ -199,6 +205,7 @@ public partial class OAuthAppleControllerTests
     [Theory]
     [InlineData("null")]
     [InlineData("redirect")]
+    [InlineData("unregistered")]
     public async Task Callback_InvalidStoredConsent_Rejects(string failure)
     {
         OAuthTestClient.Bind(_controller.HttpContext, _store, "state");
@@ -206,8 +213,12 @@ public partial class OAuthAppleControllerTests
         var state = System.Web.HttpUtility.ParseQueryString(new Uri(start.Url).Query)["state"]!;
         var key = (state, "apple-authorization");
         var request = JsonSerializer.Deserialize<AppleAuthorizationRequest>(_entries[key])!;
-        var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", "https://attacker.example.com/callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
+        var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", failure == "unregistered" ? "https://untrusted.example/callback" : "javascript:alert(1)", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
         _entries[key] = JsonSerializer.Serialize(request with { McpContext = context });
-        (await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default)).Should().BeOfType<UnauthorizedResult>();
+        var result = await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default);
+        if (failure == "null")
+            result.Should().BeOfType<UnauthorizedResult>();
+        else
+            OAuthTestClient.ErrorPage(result);
     }
 }

@@ -12,15 +12,15 @@ using Orbit.Infrastructure.Persistence;
 namespace Orbit.Infrastructure.Migrations
 {
     [DbContext(typeof(OrbitDbContext))]
-    [Migration("20261118031625_AddPendingClarificationClientContext")]
-    partial class AddPendingClarificationClientContext
+    [Migration("20261129234430_EnableOrbitGuidedFlowsFlag")]
+    partial class EnableOrbitGuidedFlowsFlag
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -662,8 +662,8 @@ namespace Orbit.Infrastructure.Migrations
                         {
                             Key = "orbit_guided_flows",
                             Description = "Roll out the guided create, edit and onboarding flows",
-                            Enabled = false,
-                            UpdatedAtUtc = new DateTime(2026, 11, 12, 0, 0, 0, 0, DateTimeKind.Utc)
+                            Enabled = true,
+                            UpdatedAtUtc = new DateTime(2026, 11, 29, 0, 0, 0, 0, DateTimeKind.Utc)
                         });
                 });
 
@@ -1557,7 +1557,7 @@ namespace Orbit.Infrastructure.Migrations
                     b.ToTable("HabitSkipUndos");
                 });
 
-            modelBuilder.Entity("Orbit.Domain.Entities.IssuedAstraBlock", b =>
+            modelBuilder.Entity("Orbit.Domain.Entities.IssuedAiBlock", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -1605,7 +1605,7 @@ namespace Orbit.Infrastructure.Migrations
 
                     b.HasIndex("UserId", "CreatedAtUtc");
 
-                    b.ToTable("IssuedAstraBlocks");
+                    b.ToTable("IssuedAstraBlocks", (string)null);
                 });
 
             modelBuilder.Entity("Orbit.Domain.Entities.MarketingContact", b =>
@@ -2130,9 +2130,6 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
-
-                    b.Property<string>("ClientContextJson")
-                        .HasColumnType("jsonb");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -2854,8 +2851,9 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<bool>("HasSeenImportPrompt")
                         .HasColumnType("boolean");
 
-                    b.Property<bool>("HasTriedAstra")
-                        .HasColumnType("boolean");
+                    b.Property<bool>("HasTriedAi")
+                        .HasColumnType("boolean")
+                        .HasColumnName("HasTriedAstra");
 
                     b.Property<bool>("IsAdmin")
                         .HasColumnType("boolean");
@@ -2935,9 +2933,10 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<DateOnly?>("PreGapLastActiveDate")
                         .HasColumnType("date");
 
-                    b.Property<bool>("ProactiveAstraEnabled")
+                    b.Property<bool>("ProactiveAiEnabled")
                         .HasColumnType("boolean")
-                        .HasDefaultValue(true);
+                        .HasDefaultValue(true)
+                        .HasColumnName("ProactiveAstraEnabled");
 
                     b.Property<bool>("PublicProfileShowAchievements")
                         .HasColumnType("boolean");
@@ -3504,7 +3503,7 @@ namespace Orbit.Infrastructure.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Orbit.Domain.Entities.IssuedAstraBlock", b =>
+            modelBuilder.Entity("Orbit.Domain.Entities.IssuedAiBlock", b =>
                 {
                     b.HasOne("Orbit.Domain.Entities.User", null)
                         .WithMany()

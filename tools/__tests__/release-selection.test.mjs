@@ -183,10 +183,19 @@ test("an explicit staging override is recorded and can release while staging is 
   assert.match(result.summary, /Staging unavailable during emergency repair/)
 })
 
+test("the image owner is the lowercased repository owner and both jobs read it from prepare", () => {
+  const result = replay(script(step(job("prepare"), "Resolve lowercase image owner")), { GITHUB_REPOSITORY_OWNER: "Example-Owner" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.output, "owner=example-owner\n")
+  for (const name of ["production", "staging"]) {
+    assert.match(job(name), /IMAGE_OWNER: \$\{\{ needs\.prepare\.outputs\.image_owner \}\}/)
+  }
+})
+
 test("both deployments, verifiers and summaries use the prepared SHA", () => {
   for (const name of ["production", "staging"]) {
     const source = job(name)
-    const summary = replay(script(step(source, "Summarize release")), { COMMIT_SHA: healthy.commit, IMAGE_DIGEST: "sha256:" + "a".repeat(64) })
+    const summary = replay(script(step(source, "Summarize release")), { COMMIT_SHA: healthy.commit, IMAGE_OWNER: "example-owner", IMAGE_DIGEST: "sha256:" + "a".repeat(64) })
     assert.equal(summary.status, 0, summary.stderr)
     assert.match(summary.summary, new RegExp(`Deployed SHA: ${healthy.commit}`))
     assert.match(summary.summary, new RegExp(name))

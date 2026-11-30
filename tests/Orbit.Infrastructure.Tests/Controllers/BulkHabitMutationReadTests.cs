@@ -22,7 +22,7 @@ public class BulkHabitMutationReadTests
     private static readonly DateOnly Today = new(2026, 6, 1);
 
     [Fact]
-    public async Task ParentBatch_UnselectedRecurringParent_DoesNotLoadItsHistoricalLogs()
+    public async Task Log_ChildrenWithLongHistory_ReadsOnlyTheOverdueWindow()
     {
         var counter = new CountingDbCommandInterceptor();
         using var factory = new SqliteOrbitDbContextFactory(counter);
@@ -121,7 +121,7 @@ public class BulkHabitMutationReadTests
     }
 
     [Fact]
-    public async Task ParentBatch_UnselectedSiblingAndAncestors_DeriveOnlyAfterEveryChildSlips()
+    public async Task Log_EveryChildSlipped_LogsNoAncestorUntilItIsSent()
     {
         using var factory = new SqliteOrbitDbContextFactory();
         var db = factory.Context;
@@ -140,9 +140,11 @@ public class BulkHabitMutationReadTests
         (await host.SendAsync(user.Id, "log", Body(first.Id), "first-child")).Response.StatusCode.Should().Be(200);
         (await db.HabitLogs.CountAsync(log => log.HabitId == parent.Id || log.HabitId == root.Id)).Should().Be(0);
         (await host.SendAsync(user.Id, "log", Body(second.Id), "second-child")).Response.StatusCode.Should().Be(200);
+        (await db.HabitLogs.CountAsync(log => log.HabitId == parent.Id || log.HabitId == root.Id)).Should().Be(0);
+        (await host.SendAsync(user.Id, "log", Body(parent.Id), "parent-confirmed")).Response.StatusCode.Should().Be(200);
         var slips = await db.HabitLogs.ToListAsync();
-        slips.Should().HaveCount(4).And.OnlyContain(log => log.Date == Today && log.IsSlip);
-        slips.Select(log => log.HabitId).Should().BeEquivalentTo([root.Id, parent.Id, first.Id, second.Id]);
+        slips.Should().HaveCount(3).And.OnlyContain(log => log.Date == Today && log.IsSlip);
+        slips.Select(log => log.HabitId).Should().BeEquivalentTo([parent.Id, first.Id, second.Id]);
     }
 
     private static string Body(Guid habitId) => JsonSerializer.Serialize(new { items = new[] { new { habitId } } });
