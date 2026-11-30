@@ -1,8 +1,40 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, posix } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+const ignoredDirs = new Set(['.git', '.terraform', 'TestResults', 'bin', 'coverage', 'node_modules', 'obj'])
 const workflow = readFileSync(new URL('../.github/workflows/production-plan.yml', import.meta.url), 'utf8')
 const oidc = readFileSync(new URL('./github_oidc.tf', import.meta.url), 'utf8')
+function listJsFiles(directory = '') {
+  const files = []
+  for (const entry of readdirSync(join(repoRoot, directory), { withFileTypes: true })) {
+    const relative = directory ? `${directory}/${entry.name}` : entry.name
+    if (entry.isDirectory() && !ignoredDirs.has(entry.name)) files.push(...listJsFiles(relative))
+    else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) files.push(relative)
+  }
+  return files
+}
+function parseCoverageCommands(workflowText) {
+  return workflowText.split('\n')
+    .map(line => line.trim())
+    .filter(line => line.startsWith('node ') && line.includes('--experimental-test-coverage'))
+    .map(line => {
+      const tokens = line.split(/\s+/).map(token => token.replaceAll("'", '').replaceAll('"', ''))
+      const includes = tokens.filter(t => t.startsWith('--test-coverage-include=')).map(t => t.slice('--test-coverage-include='.length))
+      const reporters = tokens.filter(t => t.startsWith('--test-reporter=')).map(t => t.slice('--test-reporter='.length))
+      const destinations = tokens.filter(t => t.startsWith('--test-reporter-destination=')).map(t => t.slice('--test-reporter-destination='.length))
+      const testPatterns = tokens.slice(1).filter(t => !t.startsWith('-'))
+      const lcovIndex = reporters.indexOf('lcov')
+      return { includes, report: lcovIndex >= 0 ? destinations[lcovIndex] : null, testPatterns }
+    })
+}
+function importsSource(testFile, source) {
+  const content = readFileSync(join(repoRoot, testFile), 'utf8')
+  const specifiers = [...content.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map(match => match[1])
+  return specifiers.some(specifier => posix.normalize(`${posix.dirname(testFile)}/${specifier}`) === source)
+}
 test('production plan waits for credential provisioning and runs only on main with a read-only role', () => {
   assert.doesNotMatch(workflow, /^  push:/m)
   assert.match(workflow, /schedule:/)
@@ -44,12 +76,28 @@ test('plan role authorizes the configured SSM hierarchy roots and retains child 
   }
   assert.equal(roots.length, environments.length)
 })
-test('Sonar imports coverage generated for the production plan checker', () => {
+test('Sonar imports LCOV coverage for every analyzed JavaScript source file', () => {
   const sonar = readFileSync(new URL('../.github/workflows/test.yml', import.meta.url), 'utf8')
-  const reports = sonar.match(/sonar.javascript.lcov.reportPaths="([^"]+)"/)[1].split(',')
-  const report = 'coverage/production-plan.lcov'
-  assert.ok(reports.includes(report), 'Production plan coverage must be imported into Sonar')
-  assert.ok(sonar.includes(`--test-coverage-include=infra/check-production-plan.mjs --test-reporter=lcov --test-reporter-destination=${report} infra/check-production-plan.test.mjs`))
+  const reports = sonar.match(/sonar\.javascript\.lcov\.reportPaths="([^"]+)"/)[1].split(',')
+  const exclusions = [
+    ...sonar.match(/sonar\.exclusions="([^"]+)"/)[1].split(','),
+    ...sonar.match(/sonar\.coverage\.exclusions="([^"]+)"/)[1].split(','),
+    'tests/**',
+    '**/*.test.*',
+  ]
+  const allJsFiles = listJsFiles()
+  const sources = allJsFiles.filter(file => !exclusions.some(pattern => posix.matchesGlob(file, pattern)))
+  assert.ok(sources.length > 0, 'Expected at least one Sonar-analyzed JavaScript source file')
+  const commands = parseCoverageCommands(sonar)
+  for (const report of reports) {
+    assert.ok(commands.some(cmd => cmd.report === report), `No coverage command writes ${report}`)
+  }
+  for (const source of sources) {
+    const matching = commands.filter(cmd => reports.includes(cmd.report) && cmd.includes.some(pattern => posix.matchesGlob(source, pattern)))
+    assert.ok(matching.length > 0, `Sonar coverage must include ${source}`)
+    const testFiles = matching.flatMap(cmd => allJsFiles.filter(file => cmd.testPatterns.some(pattern => posix.matchesGlob(file, pattern))))
+    assert.ok(testFiles.some(testFile => importsSource(testFile, source)), `A covered test file must import ${source}`)
+  }
 })
 test('plan role grants only reads with one state object and bounded provider dependencies', () => {
   const role = oidc.split('resource "aws_iam_role" "production_plan"')[1]
