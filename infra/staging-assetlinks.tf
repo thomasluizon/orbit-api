@@ -9,11 +9,10 @@ import {
 }
 
 resource "cloudflare_workers_script" "staging_assetlinks" {
-  account_id         = "29945c90bc934c629c8e5a11cbfd146b"
-  script_name        = "orbit-staging-assetlinks"
-  main_module        = "staging-assetlinks.mjs"
-  content            = file("${path.module}/workers/staging-assetlinks.mjs")
-  compatibility_date = "2026-10-12"
+  account_id  = "29945c90bc934c629c8e5a11cbfd146b"
+  script_name = "orbit-staging-assetlinks"
+  main_module = "staging-assetlinks.mjs"
+  content     = file("${path.module}/workers/staging-assetlinks.mjs")
 }
 
 resource "cloudflare_workers_route" "staging_assetlinks" {

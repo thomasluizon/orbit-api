@@ -62,7 +62,7 @@ The Worker writes a persisted log line for each invocation, with a sampling rate
 
 ## Staging App Links Worker
 
-The Cloudflare Worker `orbit-staging-assetlinks` answers `https://app-staging.useorbit.org/.well-known/assetlinks.json`. Its files are `infra/staging-assetlinks.tf` and `infra/workers/staging-assetlinks.mjs`. The route matches only that path.
+The Cloudflare Worker `orbit-staging-assetlinks` answers `https://app-staging.useorbit.org/.well-known/assetlinks.json`. Its files are `infra/staging-assetlinks.tf` and `infra/workers/staging-assetlinks.mjs`. The route matches only that path. The live script has no compatibility date, so the resource sets none. A new date redeploys the Worker with other runtime behavior.
 
 The reason is ticket #1367. The staging origin sleeps, so it can fail the Android App Link check. The Worker answers that path from the Cloudflare edge and passes any other request to `fetch(request)`. It sets the header `X-Orbit-Association-Source: static-edge`.
 
