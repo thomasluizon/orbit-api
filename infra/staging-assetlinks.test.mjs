@@ -51,6 +51,8 @@ test("passes requests for another host or path through fetch", async t => {
 
 test("Terraform imports the live script and route and routes only the assetlinks path", () => {
   assert.equal(workerBytes.byteLength, 1440)
+  // The live script has no compatibility date. A date in the resource plans a redeploy with other runtime behavior.
+  assert.doesNotMatch(source, /compatibility_date/)
   assert.match(source, /id = "29945c90bc934c629c8e5a11cbfd146b\/orbit-staging-assetlinks"/)
   assert.match(source, /id = "3f80ecc2735314886702b6643b15d150\/034722be6be8417b91520811fc40d280"/)
   assert.match(source, /pattern = "app-staging\.useorbit\.org\/\.well-known\/assetlinks\.json"/)
