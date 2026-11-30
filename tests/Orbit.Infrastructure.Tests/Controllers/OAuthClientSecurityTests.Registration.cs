@@ -47,7 +47,7 @@ public partial class OAuthClientSecurityTests
         _controller.Request.Headers.Cookie = cookie.Split(';')[0] + "tampered";
         Error(_controller.Consent(ticket)).Should().Be("invalid_request");
         _controller.Request.Headers.Cookie = cookie.Split(';')[0];
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
     }
 
     [Theory]

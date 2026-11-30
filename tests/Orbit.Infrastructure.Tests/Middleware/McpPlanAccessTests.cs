@@ -234,7 +234,7 @@ public class McpPlanAccessTests
         var redirect = JsonSerializer.SerializeToElement(login.Should().BeOfType<OkObjectResult>().Subject.Value)
             .GetProperty("redirectUrl").GetString()!;
         var ticket = QueryHelpers.ParseQuery(new Uri("https://api.useorbit.org" + redirect).Query)["ticket"].ToString();
-        redirect = ((RedirectResult)controller.GrantConsent(ticket, "requested")).Url;
+        redirect = ((RedirectResult)(await controller.GrantConsent(ticket, "requested"))).Url;
         var code = QueryHelpers.ParseQuery(new Uri(redirect).Query)["code"].ToString();
 
         var result = await controller.Token("authorization_code", code, verifier, redirectUri, CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");

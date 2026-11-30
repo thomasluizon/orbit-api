@@ -89,7 +89,7 @@ public class OAuthLoginPageTests : IDisposable
         var invalidStart = (await _controller.GoogleStart(OAuthTestClient.ClientId, OAuthTestClient.RedirectUri, "", "challenge", "S256"))
             .Should().BeOfType<ContentResult>().Subject;
         var invalidConsent = _controller.Consent("missing").Should().BeOfType<ContentResult>().Subject;
-        _controller.GrantConsent("missing", "requested").Should().BeOfType<BadRequestObjectResult>();
+        (await _controller.GrantConsent("missing", "requested")).Should().BeOfType<BadRequestObjectResult>();
         foreach (var errorPage in new[] { invalidStart, invalidConsent })
             errorPage.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         foreach (var page in new[] { RenderPage(language), consent.Content!, invalid.Content!,
