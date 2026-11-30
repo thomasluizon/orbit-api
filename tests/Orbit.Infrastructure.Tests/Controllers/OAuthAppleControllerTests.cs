@@ -205,6 +205,7 @@ public partial class OAuthAppleControllerTests
     [Theory]
     [InlineData("null")]
     [InlineData("redirect")]
+    [InlineData("unregistered")]
     public async Task Callback_InvalidStoredConsent_Rejects(string failure)
     {
         OAuthTestClient.Bind(_controller.HttpContext, _store, "state");
@@ -212,7 +213,7 @@ public partial class OAuthAppleControllerTests
         var state = System.Web.HttpUtility.ParseQueryString(new Uri(start.Url).Query)["state"]!;
         var key = (state, "apple-authorization");
         var request = JsonSerializer.Deserialize<AppleAuthorizationRequest>(_entries[key])!;
-        var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", "javascript:alert(1)", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
+        var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", failure == "unregistered" ? "https://untrusted.example/callback" : "javascript:alert(1)", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
         _entries[key] = JsonSerializer.Serialize(request with { McpContext = context });
         var result = await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default);
         if (failure == "null")

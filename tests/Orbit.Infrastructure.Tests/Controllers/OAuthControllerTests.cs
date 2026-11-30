@@ -915,10 +915,12 @@ public partial class OAuthControllerTests : IDisposable
         page.Content.Should().Contain("/oauth/send-code");
     }
 
-    [Fact]
-    public async Task GoogleCallback_RejectsStoredRedirectUriThatIsNoLongerAllowed()
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://untrusted.example/callback")]
+    public async Task GoogleCallback_RejectsStoredRedirectUriThatIsNoLongerAllowed(string redirectUri)
     {
-        var state = _authStore.TryCreateGoogleRequest("https://claude.ai/oauth/mcp-oauth-client-metadata", "javascript:alert(1)",
+        var state = _authStore.TryCreateGoogleRequest("https://claude.ai/oauth/mcp-oauth-client-metadata", redirectUri,
             "client-state", "mcp-challenge", null,
             "https://api.useorbit.org/oauth/google/callback", "en")!.GoogleState;
         _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>())
@@ -926,7 +928,7 @@ public partial class OAuthControllerTests : IDisposable
 
         var result = await _controller.GoogleCallback(state, "google-code", null, CancellationToken.None);
 
-        result.Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(400);
+        OAuthTestClient.ErrorPage(result);
         await _mediator.DidNotReceive().Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>());
     }
 
