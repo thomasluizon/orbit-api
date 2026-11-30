@@ -147,7 +147,7 @@ gh workflow run guards.yml --ref main --repo thomasluizon/orbit-api
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.
 
-The staging smoke signs in with a dedicated account, reads the habit count, creates a throwaway task, and deletes it. The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
+The staging smoke signs in with a dedicated account, reads `/api/config` and the habit count, creates a throwaway task, and deletes it. The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
 
 Set the GitHub secrets `SMOKE_TEST_EMAIL`, `SMOKE_TEST_CODE`, and `SMOKE_BOT_BYPASS` in the environments `staging` and `production`. The staging account and its six-digit code also live in `/orbit/staging/api/TEST_ACCOUNTS`. After a staging reseed, provision the staging account again if it is absent.
 
