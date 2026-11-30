@@ -1,0 +1,113 @@
+using System.Linq.Expressions;
+using System.Text.Json;
+using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Chat;
+
+public sealed class ParentResolutionOfferServiceTests
+{
+    private static readonly Guid UserId = Guid.NewGuid(), ConversationId = Guid.NewGuid();
+    private static readonly DateOnly Day = new(2026, 11, 30);
+    private readonly IGenericRepository<Habit> _habits = Substitute.For<IGenericRepository<Habit>>();
+    private readonly IHabitScheduleLogReader _logs = Substitute.For<IHabitScheduleLogReader>();
+    private readonly IUserDateService _dates = Substitute.For<IUserDateService>();
+    private readonly IConversationOfferStore _offers = Substitute.For<IConversationOfferStore>();
+    private readonly List<Habit> _all = [];
+    private readonly List<HabitScheduleLogDay> _days = [];
+
+    public ParentResolutionOfferServiceTests()
+    {
+        _habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(_ => _all);
+        _logs.ReadDaysAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(_ => _days);
+        _dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Day);
+        _dates.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(1);
+        _offers.DismissedAsync(UserId, ConversationId, Arg.Any<CancellationToken>()).Returns(new HashSet<string>());
+    }
+
+    private Habit Add(string title, Guid? parentId = null, bool bad = false)
+    {
+        var habit = Habit.Create(new(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, Day, IsBadHabit: bad, ParentHabitId: parentId)).Value;
+        _all.Add(habit);
+        return habit;
+    }
+
+    private Task<AgentExecuteOperationResponse> Run(string operation, string args, string locale = "en", AgentExecutionSurface surface = AgentExecutionSurface.Chat) =>
+        new ParentResolutionOfferService(_habits, Substitute.For<IGenericRepository<User>>(), _logs, _dates, _offers).AttachAsync(UserId,
+            new PendingAgentOperationExecution(Guid.NewGuid(), AgentCapabilityIds.HabitsWrite, operation, JsonDocument.Parse(args).RootElement, surface, AgentConfirmationRequirement.FreshConfirmation),
+            new AgentClientContext(Locale: locale, SupportsParts: true, SupportsPendingOperationChanges: true, SupportsProactiveOffers: true, ConversationId: ConversationId),
+            new AgentExecuteOperationResponse(new(operation, operation, AgentRiskClass.Destructive, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.Succeeded)),
+            CancellationToken.None);
+
+    [Fact]
+    public async Task BulkLog_OffersOnlyTheFirstReadyParentInItemOrder()
+    {
+        var (first, second) = (Add("Morning routine"), Add("Evening routine"));
+        var (a, b) = (Add("Drink water", first.Id), Add("Read", second.Id));
+        _days.AddRange([new(a.Id, Day, 1, 0, true), new(b.Id, Day, 1, 0, true)]);
+
+        var response = await Run("bulk_log_habits", $"{{\"habit_ids\":[\"{a.Id}\",\"{b.Id}\"]}}");
+
+        response.NextAction!.EntityId.Should().Be(first.Id);
+        response.NextAction.Label.Should().Be("Log Morning routine too");
+        await _offers.Received(1).IssueAsync(UserId, ConversationId, Arg.Any<AiOfferFact>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DismissedKey_IsNotOfferedAgain()
+    {
+        var parent = Add("Morning routine");
+        var child = Add("Drink water", parent.Id);
+        _days.Add(new(child.Id, Day, 1, 0, true));
+        _offers.DismissedAsync(UserId, ConversationId, Arg.Any<CancellationToken>()).Returns(new HashSet<string> { ParentResolutionOffer.Key(parent.Id, Day) });
+
+        (await Run("log_habit", $"{{\"habit_id\":\"{child.Id}\"}}")).NextAction.Should().BeNull();
+        await _offers.DidNotReceive().IssueAsync(UserId, ConversationId, Arg.Any<AiOfferFact>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("log_habit", "pt-BR", "Registrar deslize em Bad Habits também", "Registre um deslize em Bad Habits em 30/11/2026.")]
+    [InlineData("log_habit", "en", "Log a slip on Bad Habits too", "Log a slip on Bad Habits for 11/30/2026.")]
+    [InlineData("skip_habit", "pt-BR", "Pular Bad Habits também", "Pule Bad Habits em 30/11/2026.")]
+    public async Task BadParent_OffersTheSlipOrTheSkipInTheAccountLanguage(string operation, string locale, string label, string prompt)
+    {
+        var parent = Add("Bad Habits", bad: true);
+        var child = Add("Cheat diet", parent.Id, bad: true);
+        _days.Add(operation == "log_habit" ? new(child.Id, Day, 1, 0, true) : new(child.Id, Day, 0, 1, true));
+
+        var response = await Run(operation, $"{{\"habit_id\":\"{child.Id}\"}}", locale);
+
+        response.NextAction.Should().Be(new AiNextAction($"parent:{parent.Id}:2026-11-30", "preparePreview", label, Prompt: prompt, EntityId: parent.Id, Date: Day));
+    }
+
+    [Fact]
+    public async Task OpenSiblingOrNonChatSurface_OffersNothing()
+    {
+        var parent = Add("Morning routine");
+        var (done, open) = (Add("Drink water", parent.Id), Add("Read", parent.Id));
+        _days.Add(new(done.Id, Day, 1, 0, true));
+        (await Run("log_habit", $"{{\"habit_id\":\"{done.Id}\"}}")).NextAction.Should().BeNull();
+
+        _days.Add(new(open.Id, Day, 1, 0, true));
+        (await Run("log_habit", $"{{\"habit_id\":\"{open.Id}\"}}", surface: AgentExecutionSurface.Mcp)).NextAction.Should().BeNull();
+        (await Run("log_habit", $"{{\"habit_id\":\"{open.Id}\"}}")).NextAction!.EntityId.Should().Be(parent.Id);
+    }
+
+    [Fact]
+    public async Task IsCurrent_AcceptsTheTapUntilTheParentIsResolved()
+    {
+        var parent = Add("Morning routine");
+        var child = Add("Drink water", parent.Id);
+        _days.Add(new(child.Id, Day, 1, 0, true));
+        var fact = ParentResolutionOffer.Offer(new(parent.Id, parent.Title, false, false), Day, Day, "en");
+        (await ParentResolutionOfferService.IsCurrentAsync(UserId, fact, _habits, _logs, _dates, CancellationToken.None)).Should().BeTrue();
+
+        _days.Add(new(parent.Id, Day, 1, 0, true));
+        (await ParentResolutionOfferService.IsCurrentAsync(UserId, fact, _habits, _logs, _dates, CancellationToken.None)).Should().BeFalse();
+    }
+}

@@ -607,6 +607,35 @@ public class AiControllerTests
         result.Should().BeOfType<ForbidResult>();
     }
 
+    [Fact]
+    public async Task ExecutePendingOperation_LastChildOfGoodParent_ReturnsParentNextAction()
+    {
+        var day = new DateOnly(2026, 11, 30);
+        var conversation = Guid.NewGuid();
+        var parent = Habit.Create(new(Orbit.Domain.Enums.HabitSchedule.Recurring, UserId, "Morning routine", Orbit.Domain.Enums.FrequencyUnit.Day, 1, day)).Value;
+        var child = Habit.Create(new(Orbit.Domain.Enums.HabitSchedule.Recurring, UserId, "Drink water", Orbit.Domain.Enums.FrequencyUnit.Day, 1, day, ParentHabitId: parent.Id)).Value;
+        var habits = Substitute.For<IGenericRepository<Habit>>();
+        habits.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns([parent, child]);
+        var logs = Substitute.For<IHabitScheduleLogReader>();
+        logs.ReadDaysAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), day, Arg.Any<CancellationToken>()).Returns([new HabitScheduleLogDay(child.Id, day, 1, 0, true)]);
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(day);
+        dates.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(1);
+        var offers = Substitute.For<IConversationOfferStore>();
+        offers.DismissedAsync(UserId, conversation, Arg.Any<CancellationToken>()).Returns(new HashSet<string>());
+        var id = Guid.NewGuid();
+        var client = new AgentClientContext(Locale: "en", SupportsParts: true, SupportsPendingOperationChanges: true, SupportsProactiveOffers: true, ConversationId: conversation);
+        _pendingOperationStore.GetExecution(UserId, id).Returns(new PendingAgentOperationExecution(id, AgentCapabilityIds.HabitsWrite, "log_habit", Parse($"{{\"habit_id\":\"{child.Id}\"}}"), AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation, PreviewFingerprint: "prepared"));
+        _changePreviewer.PreviewAsync(UserId, "log_habit", Arg.Any<JsonElement>(), Arg.Any<CancellationToken>(), client).Returns(Result.Success<PendingOperationChangePreview?>(new([], 1, [new(child.Id.ToString(), child.Id, child.Title, [], "s")], "prepared")));
+        _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(new AgentExecuteOperationResponse(new("log_habit", "log_habit", AgentRiskClass.Destructive, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.Succeeded, TargetId: child.Id.ToString())));
+
+        var actionResult = await _controller.ExecutePendingOperation(id, new("agc_token", client), CancellationToken.None, new ParentResolutionOfferService(habits, Substitute.For<IGenericRepository<User>>(), logs, dates, offers));
+
+        var response = actionResult.Should().BeOfType<OkObjectResult>().Subject.Value.Should().BeOfType<AgentExecuteOperationResponse>().Subject;
+        response.NextAction.Should().Be(new AiNextAction($"parent:{parent.Id}:2026-11-30", "preparePreview", "Log Morning routine too", Prompt: "Log Morning routine for 11/30/2026.", EntityId: parent.Id, Date: day));
+        await offers.Received(1).IssueAsync(UserId, conversation, Arg.Is<AiOfferFact>(fact => fact.Action.EntityId == parent.Id), Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData("api_key")]
     [InlineData("oauth")]

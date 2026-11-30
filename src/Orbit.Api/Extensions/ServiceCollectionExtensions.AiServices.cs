@@ -58,6 +58,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IPendingOperationChangePreviewer, PendingOperationChangePreviewer>();
         builder.Services.AddScoped<IDestructiveOperationPreviewer, DestructiveOperationPreviewer>();
         builder.Services.AddScoped<PendingOperationRevisionService>();
+        builder.Services.AddScoped<ParentResolutionOfferService>();
         builder.Services.AddScoped<Orbit.Api.Mcp.McpExecutorBridge>();
     }
 

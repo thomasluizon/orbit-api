@@ -298,7 +298,8 @@ public class AiController(
     public async Task<IActionResult> ExecutePendingOperation(
         Guid id,
         [FromBody] ExecutePendingOperationRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromServices] ParentResolutionOfferService? parentOffers = null)
     {
         if (HttpContext.User.GetAgentAuthMethod() is AgentAuthMethod.ApiKey or AgentAuthMethod.OAuth)
             return Forbid();
@@ -353,6 +354,8 @@ public class AiController(
             HttpContext.User.IsReadOnlyCredential(),
             request.ConfirmationToken,
             HttpContext.TraceIdentifier, ClientContext: request.ClientContext), cancellationToken);
+        if (parentOffers is not null)
+            result = await parentOffers.AttachAsync(userId, pendingExecution, request.ClientContext, result, cancellationToken);
 
         return Ok(result);
     }
