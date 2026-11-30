@@ -20,7 +20,7 @@ public class SendCodeCommandHandler(
     {
         var email = request.Email.Trim().ToLowerInvariant();
         var fixedCode = (environment.IsProduction() ? ProductionSignInCode.For(email) : null)
-            ?? TrySeedTestAccountCode(email);
+            ?? (environment.IsDevelopment() || environment.IsStaging() ? TestAccounts.CodeFor(email) : null);
         var issued = await challenges.IssueAsync(EmailChallengeOperation.SignIn,
             email, fixedCode, cancellationToken: cancellationToken);
         if (issued.IsFailure)
@@ -29,23 +29,5 @@ public class SendCodeCommandHandler(
             backgroundJobClient.Enqueue<SendVerificationCodeEmailJob>(
                 job => job.ExecuteAsync(email, issued.Value, request.Language));
         return Result.Success();
-    }
-
-    private string? TrySeedTestAccountCode(string email)
-    {
-        if (!environment.IsDevelopment()
-            && !environment.IsStaging())
-            return null;
-        foreach (var pair in (Environment.GetEnvironmentVariable("TEST_ACCOUNTS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var parts = pair.Split(':', 2);
-            if (parts.Length == 2 && string.Equals(parts[0].Trim(), email, StringComparison.OrdinalIgnoreCase))
-            {
-                var code = parts[1].Trim();
-                if (code.Length == 6 && code.All(char.IsAsciiDigit))
-                    return code;
-            }
-        }
-        return null;
     }
 }

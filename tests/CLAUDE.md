@@ -10,7 +10,7 @@
 
 These accounts skip the email code of Amazon SES.
 
-- `TEST_ACCOUNTS` holds comma-separated `email:code` pairs for staging and local runs. It does nothing in production. Production startup fails when it is set.
+- `TEST_ACCOUNTS` holds comma-separated `email:code` pairs for staging and local runs. Add `:pro` (`email:code:pro`) to give the account lifetime Pro at sign-in. It does nothing in production. Production startup fails when it is set.
 - `REVIEW_ACCOUNT_EMAIL` and `REVIEW_ACCOUNT_CODE` name the one store-review account of production. Production seeds its six-digit code and sends no email. Other environments ignore the pair.
 
 When `SendCodeCommand` matches one of these emails, it uses the static code of the pair.
