@@ -5,6 +5,8 @@ using Google.Apis.Auth.OAuth2;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Orbit.Domain.Entities;
@@ -70,13 +72,16 @@ public sealed partial class PushNotificationServiceTests
     {
         await SeedWebPushSubscription("https://fcm.googleapis.com/sub/backoff");
         using var cts = new CancellationTokenSource();
+        var time = new ArmedClock();
         var handler = new StubHttpMessageHandler(_ =>
-        {
-            cts.CancelAfter(30);
-            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-        });
-        var run = () => CreateService(handler).TrySendToUserAsync(_userId, "Title", "Body", cancellationToken: cts.Token);
-        await run.Should().ThrowAsync<OperationCanceledException>();
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings),
+            NullLogger<PushNotificationService>.Instance, new HttpClient(handler),
+            Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), timeProvider: time);
+        var run = service.TrySendToUserAsync(_userId, "Title", "Body", cancellationToken: cts.Token);
+        await time.WhenArmed(TimeSpan.FromMilliseconds(300));
+        await cts.CancelAsync();
+        await run.Invoking(r => r).Should().ThrowAsync<OperationCanceledException>();
         handler.CallCount.Should().Be(1);
     }
 }
