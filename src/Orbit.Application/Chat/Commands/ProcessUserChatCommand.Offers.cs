@@ -55,6 +55,8 @@ public partial class ProcessUserChatCommandHandler
 
     private async Task<bool> OfferSourceCurrentAsync(ProcessUserChatCommand request, AiOfferFact selected, CancellationToken ct)
     {
+        if (selected.SourceKind == ParentResolutionOffer.SourceKind)
+            return await execution.Mediator.Send(new ParentResolutionOfferCurrentQuery(request.UserId, selected), ct);
         if (selected.PendingOperationId is { } pendingId)
         {
             var pending = execution.PendingOperationStore.GetExecution(request.UserId, pendingId);
