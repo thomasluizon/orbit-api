@@ -72,18 +72,14 @@ public sealed partial class PushNotificationServiceTests
     {
         await SeedWebPushSubscription("https://fcm.googleapis.com/sub/backoff");
         using var cts = new CancellationTokenSource();
-        var time = new FakeTimeProvider();
-        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var time = new ArmedClock();
         var handler = new StubHttpMessageHandler(_ =>
-        {
-            attempted.TrySetResult();
-            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-        });
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings),
             NullLogger<PushNotificationService>.Instance, new HttpClient(handler),
             Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), timeProvider: time);
         var run = service.TrySendToUserAsync(_userId, "Title", "Body", cancellationToken: cts.Token);
-        await attempted.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        await time.WhenArmed(TimeSpan.FromMilliseconds(300));
         await cts.CancelAsync();
         await run.Invoking(r => r).Should().ThrowAsync<OperationCanceledException>();
         handler.CallCount.Should().Be(1);
