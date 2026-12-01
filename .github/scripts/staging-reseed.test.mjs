@@ -71,6 +71,7 @@ if (command === "plan") {
 `, { mode: 0o755 })
   writeFileSync(join(directory, "curl"), `#!/usr/bin/env bash
 printf 'curl %s\\n' "$*" >> "$MOCK_CALLS"
+if [[ "$MOCK_FAILURE" == "curl" ]]; then exit 22; fi
 printf '%s' "$MOCK_POSTGRES"
 `, { mode: 0o755 })
   writeFileSync(join(directory, "dotnet"), "#!/usr/bin/env bash\nprintf 'dotnet\\n' >> \"$MOCK_CALLS\"\n", { mode: 0o755 })
@@ -152,9 +153,11 @@ if (operation === "dump") {
     STAGING_CARRY_DIRECTORY: options.carryDirectory ?? join(directory, "carry"),
   }
   delete env.BASH_ENV
+  delete env.POSTGRES_ID
   delete env.STAGING_RESEED_STEP
   for (const key of Object.keys(defaultConnection.env)) delete env[key]
   if (bashEnv) env.BASH_ENV = bashEnv.replace("${{ github.workspace }}", root)
+  if (/^          POSTGRES_ID: /m.test(step.body)) env.POSTGRES_ID = options.postgresId ?? databaseId
   if (stepName) env.STAGING_RESEED_STEP = stepName
   const result = spawnSync("bash", ["-e", scriptPath], { cwd: root, env, encoding: "utf8" })
   return { ...result, calls: readFileSync(callsPath, "utf8"), output: readFileSync(outputPath, "utf8"),
@@ -163,6 +166,7 @@ if (operation === "dump") {
 
 const replaceStep = "Replace staging database and refresh its API connection"
 const ageStep = "Read staging database age"
+const expiryStep = "Record replacement staging database expiry"
 
 for (const [label, postgres, expires, replace] of [
   ["a young free database", { id: databaseId, createdAt: new Date().toISOString(), expiresAt: "2099-01-01T00:00:00Z" },
@@ -196,7 +200,27 @@ test("replacement targets only the database and its environment group, leaving t
   const result = runStep(t, replaceStep)
   assert.equal(result.status, 0, result.stderr || "The plan guard rejected an untargeted replacement")
   assert.match(result.calls, /"apply"/)
+  assert.doesNotMatch(result.calls, /curl /)
   assert.equal(result.output, `database_id=${databaseId}\n`)
+})
+
+test("a Render lookup failure cannot abort restore, migrations or seed after replacement", t => {
+  const recovery = [replaceStep, "Restore and verify staging data",
+    "Apply migrations to the replacement database", "Seed the owner account"]
+  for (const options of [
+    { failure: "curl" },
+    { postgres: { id: databaseId, createdAt: null } },
+    { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
+  ]) {
+    const result = runStep(t, "Back up staging data", { ...options, then: recovery })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.calls.match(/^dotnet$/gm)?.length, 2)
+  }
+})
+
+test("replacement expiry step records createdAt and expiresAt after recovery", t => {
+  const result = runStep(t, expiryStep)
+  assert.equal(result.status, 0, result.stderr)
   const line = `Replacement staging database ${databaseId} createdAt ${defaultPostgres.createdAt} expiresAt ${defaultPostgres.expiresAt}\n`
   assert.equal(result.summary, line)
   assert.ok(result.stdout.includes(line))
@@ -204,20 +228,25 @@ test("replacement targets only the database and its environment group, leaving t
   assert.ok(!(result.stdout + result.stderr + result.summary).includes(renderKey))
 })
 
-test("replacement records none when the replacement database has no expiry", t => {
-  const result = runStep(t, replaceStep, { postgres: { id: databaseId, createdAt: defaultPostgres.createdAt } })
+test("replacement expiry step records none when the replacement database has no expiry", t => {
+  const result = runStep(t, expiryStep, { postgres: { id: databaseId, createdAt: defaultPostgres.createdAt } })
   assert.equal(result.status, 0, result.stderr)
   const line = `Replacement staging database ${databaseId} createdAt ${defaultPostgres.createdAt} expiresAt none\n`
   assert.equal(result.summary, line)
   assert.ok(result.stdout.includes(line))
 })
 
-test("replacement stops after recording database_id when Render returns another database", t => {
-  const result = runStep(t, replaceStep, { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } })
-  assert.notEqual(result.status, 0)
-  assert.equal(result.output, `database_id=${databaseId}\n`)
-  assert.equal(result.summary, "")
-  assert.match(result.stderr, /Replace staging database and refresh its API connection/)
+test("replacement expiry step stops when Render fails or returns another database", t => {
+  for (const options of [
+    { failure: "curl" },
+    { postgres: { id: databaseId, createdAt: null } },
+    { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
+  ]) {
+    const result = runStep(t, expiryStep, options)
+    assert.notEqual(result.status, 0)
+    assert.equal(result.summary, "")
+    assert.match(result.stderr, /Record replacement staging database expiry/)
+  }
 })
 
 test("data carry brackets replacement and verifies before migrations", () => {
@@ -226,11 +255,22 @@ test("data carry brackets replacement and verifies before migrations", () => {
   const replace = names.indexOf(replaceStep)
   const restore = names.indexOf("Restore and verify staging data")
   const migrate = names.indexOf("Apply migrations to the replacement database")
+  const deploy = names.indexOf("Deploy the staging API and wait for that deploy")
+  const seed = names.indexOf("Seed the owner account")
+  const seedCleanup = names.indexOf("Restore operator access after the owner seed")
+  const expiry = names.indexOf(expiryStep)
+  const cleanup = names.indexOf("Delete local staging data")
   assert.ok(backup >= 0 && backup < replace, "Capture must succeed before replacement")
   assert.ok(restore > replace && restore < migrate, "Verify before migrations can change counts")
+  assert.ok(deploy > migrate && seed > deploy && seedCleanup > seed)
+  assert.equal(expiry, cleanup - 1, "Record replacement expiry immediately before deleting local carry data")
+  assert.ok(expiry > seedCleanup, "Replacement expiry lookup must follow restore, migrations, deploy and seed")
   for (const name of ["Back up staging data", replaceStep, "Restore and verify staging data"]) {
     assert.match(steps.find(step => step.name === name).body, /^        if: steps.age.outputs.replace == 'true'$/m)
   }
+  const expiryBody = steps.find(step => step.name === expiryStep).body
+  assert.match(expiryBody, /^        if: always\(\) && steps\.replace\.outputs\.database_id != ''$/m)
+  assert.match(expiryBody, /^          POSTGRES_ID: \$\{\{ steps\.replace\.outputs\.database_id \}\}$/m)
   assert.match(steps.find(step => step.name === "Delete local staging data").body, /^        if: always\(\)$/m)
   assert.doesNotMatch(workflow, /upload-artifact/)
 })
