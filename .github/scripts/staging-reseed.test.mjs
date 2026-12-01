@@ -11,6 +11,8 @@ const plans = JSON.parse(readFileSync(join(import.meta.dirname, "staging-reseed-
 const steps = [...workflow.matchAll(/^      - name: (.+)\n([\s\S]*?)(?=^      - |$(?![\s\S]))/gm)]
   .map(([, name, body]) => ({ name, body }))
 const renderKey = ["rnd", "test", "key"].join("-")
+const databaseId = "dpg-dasotg8jo6nc73cok6g0-a"
+const defaultPostgres = { id: databaseId, createdAt: "2026-11-20T18:26:00Z", expiresAt: "2026-12-20T18:26:00Z" }
 const defaultPassword = ["carry", "test", "secret"].join("-")
 const fixtureUser = ["carry", "user"].join("@")
 const fixturePassword = ["p", "@", "ss", ":", "word", "/", "test"].join("")
@@ -138,7 +140,7 @@ if (operation === "dump") {
     GITHUB_OUTPUT: outputPath,
     GITHUB_STEP_SUMMARY: summaryPath,
     RENDER_API_KEY: renderKey,
-    MOCK_POSTGRES: JSON.stringify(options.postgres ?? {}),
+    MOCK_POSTGRES: JSON.stringify(options.postgres ?? defaultPostgres),
     MOCK_CALLS: callsPath,
     MOCK_PLAN: planPath,
     MOCK_PLANS: join(directory, "plans.json"),
@@ -161,7 +163,6 @@ if (operation === "dump") {
 
 const replaceStep = "Replace staging database and refresh its API connection"
 const ageStep = "Read staging database age"
-const databaseId = "dpg-dasotg8jo6nc73cok6g0-a"
 
 for (const [label, postgres, expires, replace] of [
   ["a young free database", { id: databaseId, createdAt: new Date().toISOString(), expiresAt: "2099-01-01T00:00:00Z" },
@@ -195,7 +196,28 @@ test("replacement targets only the database and its environment group, leaving t
   const result = runStep(t, replaceStep)
   assert.equal(result.status, 0, result.stderr || "The plan guard rejected an untargeted replacement")
   assert.match(result.calls, /"apply"/)
-  assert.equal(result.output, "database_id=dpg-dasotg8jo6nc73cok6g0-a\n")
+  assert.equal(result.output, `database_id=${databaseId}\n`)
+  const line = `Replacement staging database ${databaseId} createdAt ${defaultPostgres.createdAt} expiresAt ${defaultPostgres.expiresAt}\n`
+  assert.equal(result.summary, line)
+  assert.ok(result.stdout.includes(line))
+  assert.match(result.calls, new RegExp(`curl .*https://api.render.com/v1/postgres/${databaseId}`))
+  assert.ok(!(result.stdout + result.stderr + result.summary).includes(renderKey))
+})
+
+test("replacement records none when the replacement database has no expiry", t => {
+  const result = runStep(t, replaceStep, { postgres: { id: databaseId, createdAt: defaultPostgres.createdAt } })
+  assert.equal(result.status, 0, result.stderr)
+  const line = `Replacement staging database ${databaseId} createdAt ${defaultPostgres.createdAt} expiresAt none\n`
+  assert.equal(result.summary, line)
+  assert.ok(result.stdout.includes(line))
+})
+
+test("replacement stops after recording database_id when Render returns another database", t => {
+  const result = runStep(t, replaceStep, { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } })
+  assert.notEqual(result.status, 0)
+  assert.equal(result.output, `database_id=${databaseId}\n`)
+  assert.equal(result.summary, "")
+  assert.match(result.stderr, /Replace staging database and refresh its API connection/)
 })
 
 test("data carry brackets replacement and verifies before migrations", () => {

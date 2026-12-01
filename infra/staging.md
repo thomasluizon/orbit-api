@@ -14,7 +14,7 @@ The staging web app uses `https://app-staging.useorbit.org`. The host `staging.u
 
 ## Staging reseed
 
-The workflow `.github/workflows/staging-reseed.yml` runs daily. It reads the creation time of the Render Postgres database. It writes the database ID, `createdAt` and `expiresAt` to the job log and the job summary, so an operator can read the expiry without the Render API key. It replaces the database when the database is at least 26 days old. A manual dispatch replaces the database at once. The plan must change only `render_postgres.staging` and its staging database environment group. The workflow rejects a plan that changes another resource.
+The workflow `.github/workflows/staging-reseed.yml` runs daily. It reads the creation time of the Render Postgres database. It writes the database ID, `createdAt` and `expiresAt` to the job log and the job summary, so an operator can read the expiry without the Render API key. It replaces the database when the database is at least 26 days old. A manual dispatch replaces the database at once. After a replacement, the workflow writes the replacement database ID, `createdAt` and `expiresAt` to the job log and the job summary. The plan must change only `render_postgres.staging` and its staging database environment group. The workflow rejects a plan that changes another resource.
 
 Render allows only one active free Postgres database in a workspace. For this reason the workflow captures the old database before Terraform deletes it. The runner installs `postgresql-client-17` and puts `/usr/lib/postgresql/17/bin` first on the path.
 

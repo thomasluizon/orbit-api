@@ -128,6 +128,12 @@ jobs:
           terraform -chdir=infra/staging-database apply -input=false -auto-approve staging-reseed.tfplan > /dev/null
           database_id="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)"
           echo "database_id=${database_id}" >> "$GITHUB_OUTPUT"
+          database_json="$(curl --fail --silent --show-error --max-time 30 \
+            --header "Authorization: Bearer ${RENDER_API_KEY}" \
+            "https://api.render.com/v1/postgres/${database_id}")"
+          created_at="$(jq --exit-status --raw-output --arg id "${database_id}" 'select(.id == $id) | .createdAt' <<< "${database_json}")"
+          expires_at="$(jq --raw-output '.expiresAt // "none"' <<< "${database_json}")"
+          echo "Replacement staging database ${database_id} createdAt ${created_at} expiresAt ${expires_at}" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         if: steps.age.outputs.replace == 'true'
         with:
