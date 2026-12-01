@@ -22,6 +22,7 @@ public class SentryLogLevelRuleTests
     [InlineData("Orbit.Api.Middleware.UnhandledExceptionHandler")]
     [InlineData("Microsoft.EntityFrameworkCore.Database.Command")]
     [InlineData("Microsoft.EntityFrameworkCore.Update")]
+    [InlineData("Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService")]
     public void CategoryRuleAtNone_KeepsItsLogsOutOfSentryBreadcrumbsAndEvents(string category)
     {
         using var capture = SentryCapture.Start();
