@@ -1,6 +1,7 @@
 using static Orbit.Application.Chat.ProactiveOfferActionKinds;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Orbit.Application.Chat.Queries;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Common;
@@ -55,6 +56,10 @@ public partial class ProcessUserChatCommandHandler
 
     private async Task<bool> OfferSourceCurrentAsync(ProcessUserChatCommand request, AiOfferFact selected, CancellationToken ct)
     {
+        if (selected.SourceKind == ParentResolutionOffer.SourceKind)
+            return await new ParentResolutionOfferService(data.HabitRepository, data.UserRepository, execution.UserDateService,
+                execution.ScheduleLogReader, offerStore!, NullLogger<ParentResolutionOfferService>.Instance)
+                .IsCurrentAsync(request.UserId, selected, ct);
         if (selected.PendingOperationId is { } pendingId)
         {
             var pending = execution.PendingOperationStore.GetExecution(request.UserId, pendingId);
