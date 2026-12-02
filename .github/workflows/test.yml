@@ -85,6 +85,8 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      barrier: ${{ steps.barrier.outcome }}
     services:
       postgres:
         image: postgres:17
@@ -101,8 +103,8 @@ jobs:
           --health-retries 5
 
     steps:
-      # The full history serves RollingMigrationGateTests (it reads the default remote branch)
-      # and the SonarCloud new-code blame.
+      # The full history serves RollingMigrationGateTests (it reads the base branch) and the
+      # SonarCloud new-code blame. It also holds origin/<base> for the migration guards.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -110,6 +112,29 @@ jobs:
       - name: Select the inputs that changed
         id: inputs
         run: bash .github/scripts/changed-inputs.sh tests
+
+      - name: Fail on edits to applied migrations
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          violations=$(git diff --name-status --diff-filter=MDR "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/**' ':(glob,exclude)**/*ModelSnapshot.cs')
+          if [ -n "$violations" ]; then
+            echo "::error::An already-applied EF migration was modified, deleted, or renamed. Migrations are append-only: add a NEW migration instead of editing an existing one (the ModelSnapshot is the only file EF regenerates)."
+            echo "$violations"
+            exit 1
+          fi
+          echo "OK: no applied migration was edited."
+
+      - name: Fail on non-idempotent raw index SQL in new migrations
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          echo "Changed migration files:"
+          git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs'
+          git diff --name-only -z --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs' \
+            | xargs -0 --no-run-if-empty python3 .github/scripts/check_migration_idempotency.py
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -176,6 +201,14 @@ jobs:
       - name: Build
         run: dotnet build --no-restore
 
+      # orbit-drive reads this step name. The repository case of the rolling gate runs only here, because it returns early without a base.
+      - name: Require deployment barriers for schema contractions
+        id: barrier
+        if: github.event_name == 'pull_request' && steps.inputs.outputs.tests == 'true'
+        env:
+          ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
+        run: dotnet test tests/Orbit.Infrastructure.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
+
       - name: Fail if committed OpenAPI documents are stale
         run: python3 .github/scripts/openapi_artifacts.py freshness
 
@@ -234,77 +267,19 @@ jobs:
           path: ~/.sonar/cache
           key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
 
+  # orbit-drive parks a barrier failure for the owner only under this job name and step name. The job starts only after that failure.
+  # https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs
   migration-guard:
     name: Guard Migrations
+    needs: unit-tests
+    if: ${{ !cancelled() && needs.unit-tests.outputs.barrier == 'failure' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Diffs HEAD against github.base_ref, which is empty on a push event.
-    if: github.event_name == 'pull_request'
-
+    timeout-minutes: 2
     steps:
-      # fetch-depth 0 fetches every branch, so origin/<base> is present.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Fail on edits to applied migrations
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          violations=$(git diff --name-status --diff-filter=MDR "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/**' ':(glob,exclude)**/*ModelSnapshot.cs')
-          if [ -n "$violations" ]; then
-            echo "::error::An already-applied EF migration was modified, deleted, or renamed. Migrations are append-only: add a NEW migration instead of editing an existing one (the ModelSnapshot is the only file EF regenerates)."
-            echo "$violations"
-            exit 1
-          fi
-          echo "OK: no applied migration was edited."
-
-      - name: Fail on non-idempotent raw index SQL in new migrations
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          echo "Changed migration files:"
-          git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs'
-          git diff --name-only -z --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs' \
-            | xargs -0 --no-run-if-empty python3 .github/scripts/check_migration_idempotency.py
-
-      - name: Detect rolling migration contract inputs
-        id: contract-inputs
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- \
-            ':(glob)**/Migrations/*.cs' \
-            .github/migration-contracts.json \
-            .github/migration-locks.json \
-            tests/Orbit.Infrastructure.Tests/Persistence/MigrationLockGate.cs \
-            tests/Orbit.Infrastructure.Tests/Persistence/MigrationLockGateTests.cs \
-            tests/Orbit.Infrastructure.Tests/Persistence/RollingMigrationGate.cs \
-            tests/Orbit.Infrastructure.Tests/Persistence/RollingMigrationGateTests.cs | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No migration or deployment barrier changed; the rolling contract gate has nothing to check."
-          fi
-
-      - name: Setup .NET for rolling migration contracts
-        if: steps.contract-inputs.outputs.changed == 'true'
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Restore the NuGet package cache
-        if: steps.contract-inputs.outputs.changed == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
-          restore-keys: nuget-${{ runner.os }}-
-
       - name: Require deployment barriers for schema contractions
-        if: steps.contract-inputs.outputs.changed == 'true'
-        env:
-          ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
-        run: dotnet test tests/Orbit.Infrastructure.Tests --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
+        run: |
+          echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
+          exit 1
 
   openapi-breaking:
     name: OpenAPI Breaking-Change Gate
