@@ -149,7 +149,7 @@ public partial class ProcessUserChatCommandHandler
         {
             if (error.Code == ErrorCodes.AiEmptyResponse && CanRecoverReadAnswer(request, results))
                 return Result.Success(await RecoverReadAnswerAsync(request, context, results, ct));
-            if (await RecoverExplicitHeadingsAsync(request, context, Result.Failure<AiResponse>(error), results, ct) is { } headings)
+            if (await context.Policy.RecoverExplicitHeadingsAsync(this, request, context, Result.Failure<AiResponse>(error), results, ct) is { } headings)
                 return headings;
         }
         if (CanCompleteComposition(request, context, results))
