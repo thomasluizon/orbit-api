@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Enums;
 using Orbit.Domain.ValueObjects;
@@ -79,7 +80,13 @@ internal static class McpToolHelpers
         is_general = dto.IsGeneral,
         is_flexible = dto.IsFlexible,
         sub_habits = dto.SubHabits?.Select(ToBulkHabitArgs),
-        repeat_reminder = dto.RepeatReminder
+        repeat_reminder = dto.RepeatReminder,
+        end_date = dto.EndDate,
+        reminder_enabled = dto.ReminderEnabled,
+        reminder_times = dto.ReminderTimes,
+        relative_reminders = dto.RelativeReminders,
+        scheduled_reminders = dto.ScheduledReminders,
+        checklist_items = dto.ChecklistItems
     };
 
     public static string FormatHabitLine(HabitLineData data, int indent)
@@ -166,6 +173,7 @@ internal static class McpToolHelpers
         }
     }
 
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record BulkHabitItemDto(
         string Title,
         string? Description = null,
@@ -178,7 +186,13 @@ internal static class McpToolHelpers
         bool IsFlexible = false,
         List<BulkHabitItemDto>? SubHabits = null,
         string? Emoji = null,
-        JsonElement? RepeatReminder = null);
+        JsonElement? RepeatReminder = null,
+        string? EndDate = null,
+        bool? ReminderEnabled = null,
+        int[]? ReminderTimes = null,
+        JsonElement? RelativeReminders = null,
+        JsonElement? ScheduledReminders = null,
+        JsonElement? ChecklistItems = null);
 
     public sealed record HabitPositionDto(string HabitId, int Position);
 

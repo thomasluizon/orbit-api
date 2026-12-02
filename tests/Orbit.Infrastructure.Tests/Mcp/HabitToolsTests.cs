@@ -99,7 +99,7 @@ public class HabitToolsTests
             (await _tools.CreateSubHabit(_user, Guid.NewGuid().ToString(), "Reminder",
                 repeatReminder: """{"interval_minutes":480}""")).AsText());
         child.Arguments.GetProperty("repeat_reminder").GetProperty("interval_minutes").GetInt32().Should().Be(480);
-        child.Arguments.GetProperty("reminder_enabled").GetBoolean().Should().BeTrue();
+        child.Arguments.TryGetProperty("reminder_enabled", out _).Should().BeFalse();
         var bulk = await CapturedRequestAsync(async () => (await _tools.BulkCreateHabits(_user,
             """[{"title":"Reminder","repeatReminder":{"interval_minutes":480},"subHabits":[{"title":"Child","repeatReminder":{"interval_minutes":30}}]}]""")).AsText());
         var item = bulk.Arguments.GetProperty("habits")[0];
