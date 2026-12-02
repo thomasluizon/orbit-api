@@ -1,0 +1,145 @@
+using System.Text.Json;
+using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Common;
+using Orbit.Domain.Common;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Commands.Chat;
+
+/// <summary>
+/// The <c>ai_change_plan</c> path (thomasluizon/orbit-tickets#2159) on the recorded rounds of the owner's Water turns:
+/// no server question, no guard refusal of a correct write, and tool results with data and typed errors only.
+/// </summary>
+public partial class ProcessUserChatCommandHandlerTests
+{
+    /// <summary>The model-facing payload form: the provider request drops null fields.</summary>
+    private static readonly JsonSerializerOptions ModelPayloadJson = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>
+    /// No guard refusal, no server-written question and no instruction in a tool result. The correction path stays
+    /// until step 6-api, so a turn that corrects a denied write keeps the correction text (<paramref name="correction"/>).
+    /// </summary>
+    private static void ShouldHoldNoServerQuestion(ChatResponse response, IEnumerable<IReadOnlyList<AiToolCallResult>> rounds,
+        bool correction = false)
+    {
+        var results = rounds.SelectMany(round => round).ToArray();
+        results.Should().NotContain(result => result.Error != null
+            && (result.Error.Contains("Selection is unanswered", StringComparison.Ordinal)
+                || result.Error.Contains("Several targets share a title", StringComparison.Ordinal)));
+        var payloads = JsonSerializer.Serialize(results.Select(result => result.Payload), ModelPayloadJson);
+        payloads.Should().NotContain("selection_required");
+        if (!correction)
+            payloads.Should().NotContain("\"instruction\"");
+        foreach (var portuguese in new[] { false, true })
+            response.AiMessage.Should().NotContain(ErrorCopy.Resolve("chat.answer.selectHabit", portuguese));
+        (response.AiMessage ?? string.Empty).Should().NotContain("Which habit would you like to use")
+            .And.NotContain("Qual hábito você quer usar");
+    }
+
+    [Theory]
+    [InlineData("Delete the Water - 710ml habit.", "en")]
+    [InlineData("Apaga o hábito Water - 710ml.", "pt-BR")]
+    public async Task ChangePlan_SingularWaterWriteRunsWithNoServerQuestion(string message, string language)
+    {
+        var run = await RunShortRequestAsync(message, language, children => [DeleteCall(children[..1])], changePlan: true);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"], "the reply was: " + run.Result.Value.AiMessage);
+        run.Result.Value.PendingOperations.Should().ContainSingle().Which.Items!.Select(item => item.EntityId)
+            .Should().Equal(run.Children[0].Id);
+    }
+
+    [Theory]
+    [InlineData("Delete the Water - 710ml habit.", "en")]
+    [InlineData("Apaga o hábito Water - 710ml.", "pt-BR")]
+    public async Task OldPath_SingularWaterWriteKeepsTodaysGuard(string message, string language)
+    {
+        var run = await RunShortRequestAsync(message, language, children => [DeleteCall(children[..1])]);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Held.Should().BeEmpty();
+        run.ToolResults.SelectMany(round => round).Should().Contain(result => result.Error != null
+            && result.Error.Contains("Selection is unanswered", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("delete two of them, and rename the other 4 to Water - 1.18L", "en", false)]
+    [InlineData("deleta dois desses, e os outros 4 coloca Water - 1.18L", "pt-BR", false)]
+    [InlineData("delete two of them, and rename the other 4 to Water - 1.18L", "en", true)]
+    [InlineData("deleta dois desses, e os outros 4 coloca Water - 1.18L", "pt-BR", true)]
+    public async Task ChangePlan_SplitWaterRequestReachesBothWritesAndTheReadHoldsRecordsOnly(string message, string language,
+        bool forSelection)
+    {
+        var run = await RunShortRequestAsync(message, language,
+            children => [DeleteCall(children[4..]), RenameCall(children[..4])], changePlan: true,
+            lookup: forSelection ? """{"search":"Water 710ml","for_selection":true,"orbit_read_complete":false}"""
+                : """{"search":"Water 710ml","orbit_read_complete":false}""");
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
+        var lookup = run.ToolResults[0].Should().ContainSingle(result => result.Id == "lookup").Subject;
+        lookup.Success.Should().BeTrue();
+        lookup.Payload.Should().BeOfType<HabitListCard>().Which.Selection.Should().BeNull();
+        lookup.ReadDirective.Should().NotBeNull();
+        run.Held.Select(request => request.OperationId).Should().BeEquivalentTo(["bulk_delete_habits", "bulk_update_habits"],
+            "the reply was: " + run.Result.Value.AiMessage);
+        run.Result.Value.Parts?.OfType<ChatBlockPart>().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("pt-BR", "Deixe eu escolher quais dos meus hábitos concluir, sem agir ainda.", true)]
+    [InlineData("en", "Let me pick which of my habits to complete, without acting yet.", true)]
+    [InlineData("pt-BR", "Deixe eu escolher quais dos meus hábitos concluir, sem agir ainda.", false)]
+    [InlineData("en", "Let me pick which of my habits to complete, without acting yet.", false)]
+    public async Task ChangePlan_SelectionReadAloneIssuesNoServerPickList(string language, string message, bool changePlan)
+    {
+        var habits = SetupPickListTurn(language);
+        if (changePlan)
+            EnableChangePlan();
+        var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
+        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
+                Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
+                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [ModelPickList(habits, "log_habits")] }));
+
+        var result = await PickListTurnAsync(message, language);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        if (changePlan)
+        {
+            var read = toolResults.Should().ContainSingle("the model reads the records and writes its own question").Subject
+                .Should().ContainSingle().Subject;
+            read.Payload.Should().BeOfType<HabitListCard>().Which.Selection.Should().BeNull();
+            JsonSerializer.Serialize(read.Payload, ModelPayloadJson).Should().NotContain("selection_required").And.NotContain("instruction");
+        }
+        else
+        {
+            toolResults.Should().BeEmpty("the server issues its own pick list without a second model round");
+        }
+        result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle().Which.Block.Should().BeOfType<AiPickListBlock>();
+    }
+
+    [Fact]
+    public void ChangePlanReadPayload_KeepsItsDataAndLosesItsInstruction()
+    {
+        var templates = Enumerable.Range(0, 400).Select(index => new Orbit.Application.ChecklistTemplates.Queries.ChecklistTemplateResponse(
+            Guid.NewGuid(), $"Template {index} with a long name", [.. Enumerable.Range(0, 20).Select(item => $"Item {item} of a long list")])).ToArray();
+        var payload = ChecklistTemplateModelPayload.From(templates);
+
+        var stripped = JsonSerializer.SerializeToElement(ProcessUserChatCommandHandler.WithoutInstruction(payload));
+
+        stripped.TryGetProperty("instruction", out _).Should().BeFalse();
+        stripped.GetProperty("totalCount").GetInt32().Should().Be(400);
+        stripped.GetProperty("templates").GetArrayLength().Should().Be(payload.Templates.Count);
+        JsonSerializer.SerializeToElement(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            .GetProperty("instruction").GetString().Should().NotBeNullOrEmpty();
+        ProcessUserChatCommandHandler.WithoutInstruction("plain data").Should().Be("plain data");
+    }
+}

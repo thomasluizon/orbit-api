@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Orbit.Application.Tests.Chat;
 
-/// <summary>Drives the old path of a turn through its policy (thomasluizon/orbit-tickets#2159).</summary>
+/// <summary>Drives each path of a turn through its policy (thomasluizon/orbit-tickets#2159).</summary>
 public class TurnPolicyTests
 {
     private static readonly Guid UserId = Guid.NewGuid();
@@ -58,21 +58,50 @@ public class TurnPolicyTests
     }
 
     [Fact]
-    public void ResultBoundary_SendsInstructionTextOnTheOldPath()
+    public void ChangePlanPolicy_RunsNoDuplicateGuardAndKeepsEveryWriteInTheScope()
+    {
+        var habits = Enumerable.Range(0, 3).Select(_ => CreateHabit()).ToArray();
+        var first = BulkDelete("first", habits[1], habits[2]);
+        var second = BulkDelete("second", habits[0]);
+        var results = new ProcessUserChatCommandHandler.ToolExecutionAccumulator
+        {
+            AllHabits = habits,
+            Policy = ProcessUserChatCommandHandler.TurnPolicy.For([FeatureFlagKeys.AiChangePlan])
+        };
+        results.ReadHabitItems[habits[0].Id.ToString()] = new(habits[0].Id.ToString(), habits[0].Title, null, 0, false, "general");
+        var resolved = new Dictionary<string, AiToolCall?> { [first.Id] = first, [second.Id] = second };
+        var outcomes = new Dictionary<string, ProcessUserChatCommandHandler.ToolCallOutcome>();
+
+        var scope = results.Policy.RejectHeldSelections(new(UserId, "delete two of the Water habits"),
+            [first, second], resolved, results, outcomes);
+
+        outcomes.Should().BeEmpty();
+        resolved.Values.Should().OnlyContain(call => call != null);
+        scope.TurnWrites.Select(write => write.Id).Should().BeEquivalentTo([first.Id, second.Id]);
+        results.Policy.HoldsUnansweredSelection(first, first, results, scope, outcomes).Should().BeFalse();
+        outcomes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ResultBoundary_SendsInstructionTextOnTheOldPathAndATypedErrorOnTheFlagPath()
     {
         var call = new AiToolCall("query_habits", "call-1", JsonSerializer.SerializeToElement(new { }));
         var legacy = ProcessUserChatCommandHandler.TurnPolicy.Legacy;
+        var plan = ProcessUserChatCommandHandler.TurnPolicy.For([FeatureFlagKeys.AiChangePlan]);
         var details = new Dictionary<string, object?> { ["limit"] = 3 };
         var payload = new { status = "discarded" };
 
-        var failed = legacy.FailedOutcome(call, "read_call_limit", "Narrow the request.", null, details);
-        var typed = ProcessUserChatCommandHandler.TypedToolError(call, "read_call_limit", details);
+        var old = legacy.FailedOutcome(call, "read_call_limit", "Narrow the request.", null, details);
+        var typed = plan.FailedOutcome(call, "read_call_limit", "Narrow the request.", null, details);
 
-        failed.ToolResult.Should().Be(new AiToolCallResult(call.Name, call.Id, false, null, null, "Narrow the request."));
-        failed.FailureKey.Should().Be("read_call_limit");
+        old.ToolResult.Should().Be(new AiToolCallResult(call.Name, call.Id, false, null, null, "Narrow the request."));
+        old.FailureKey.Should().Be("read_call_limit");
+        typed.ToolResult.Error.Should().Be("read_call_limit");
+        JsonSerializer.Serialize(typed.ToolResult.Payload).Should().Be("""{"error":"read_call_limit","limit":3}""");
+        typed.FailureKey.Should().Be("read_call_limit");
         legacy.Instruction("Do it.").Should().Be("Do it.");
+        plan.Instruction("Do it.").Should().BeNull();
         legacy.ForModel(payload).Should().BeSameAs(payload);
-        typed.Error.Should().Be("read_call_limit");
-        JsonSerializer.Serialize(typed.Payload).Should().Be("""{"error":"read_call_limit","limit":3}""");
+        plan.ForModel(payload).Should().BeSameAs(payload);
     }
 }
