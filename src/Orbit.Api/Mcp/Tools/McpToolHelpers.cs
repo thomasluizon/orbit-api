@@ -86,7 +86,13 @@ internal static class McpToolHelpers
         reminder_times = dto.ReminderTimes,
         relative_reminders = dto.RelativeReminders,
         scheduled_reminders = dto.ScheduledReminders,
-        checklist_items = dto.ChecklistItems
+        checklist_items = dto.ChecklistItems,
+        start_date = dto.StartDate,
+        due_end_time = dto.DueEndTime,
+        days = dto.Days,
+        interval_weeks = dto.IntervalWeeks,
+        month_days = dto.MonthDays,
+        slip_alert_enabled = dto.SlipAlertEnabled
     };
 
     public static string FormatHabitLine(HabitLineData data, int indent)
@@ -192,7 +198,13 @@ internal static class McpToolHelpers
         int[]? ReminderTimes = null,
         JsonElement? RelativeReminders = null,
         JsonElement? ScheduledReminders = null,
-        JsonElement? ChecklistItems = null);
+        JsonElement? ChecklistItems = null,
+        string? StartDate = null,
+        string? DueEndTime = null,
+        string[]? Days = null,
+        int? IntervalWeeks = null,
+        int[]? MonthDays = null,
+        bool? SlipAlertEnabled = null);
 
     public sealed record HabitPositionDto(string HabitId, int Position);
 

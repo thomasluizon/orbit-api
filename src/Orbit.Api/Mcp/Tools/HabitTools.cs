@@ -27,6 +27,8 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
     private const string ScheduledRemindersDescription = "JSON array of scheduled reminders with when (day_before/same_day) and time (HH:mm)";
     private const string RelativeRemindersDescription = "JSON array of relative reminders with minutes_before, or when (day_before/same_day) and time (HH:mm)";
     private const string ChecklistItemsDescription = "JSON array of checklist items with text and is_checked";
+    private const string DaysDescription = "Weekday names, for example [\"Monday\", \"Friday\"]";
+    private const string StartDateDescription = "Recurrence anchor in YYYY-MM-DD format";
     [McpServerTool(Name = "list_habits"), Description("List habits for a date range with schedule info. Returns paginated results with scheduled dates and overdue status.")]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters", Justification = "ListHabits preserves flat dateFrom, dateTo, includeOverdue, search, page and pageSize schema properties. MCP schema generation requires these separate parameters.")]
     public async Task<CallToolResult> ListHabits(
@@ -145,6 +147,10 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description(ScheduledRemindersDescription)] string? scheduledReminders = null,
         [Description("End date in YYYY-MM-DD format")] string? endDate = null,
         [Description(ChecklistItemsDescription)] string? checklistItems = null,
+        [Description(DaysDescription)] string[]? days = null,
+        [Description("End time or deadline in HH:mm format")] string? dueEndTime = null,
+        [Description(StartDateDescription)] string? startDate = null,
+        [Description("Enable slip alerts. Requires Pro.")] bool? slipAlertEnabled = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -154,6 +160,10 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
                 ["title"] = title,
                 ["due_date"] = dueDate,
                 ["end_date"] = endDate,
+                ["start_date"] = startDate,
+                ["days"] = days,
+                ["due_end_time"] = dueEndTime,
+                ["slip_alert_enabled"] = slipAlertEnabled,
                 ["reminder_enabled"] = reminderEnabled,
                 ["reminder_times"] = reminderTimes,
                 ["description"] = description,
@@ -207,6 +217,10 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description(ScheduledRemindersDescription + ". Omit to keep them; an empty array clears them.")] string? scheduledReminders = null,
         [Description("End date in YYYY-MM-DD format. Omit to keep it; null clears it.")] string? endDate = "",
         [Description(ChecklistItemsDescription + ". Replaces the list. Omit to keep it; an empty array clears it.")] string? checklistItems = null,
+        [Description(DaysDescription + ". Omit to keep them.")] string[]? days = null,
+        [Description(StartDateDescription + ". Omit to keep it.")] string? startDate = null,
+        [Description("Whether this is a bad habit to avoid")] bool? isBadHabit = null,
+        [Description("Whether this is a flexible frequency habit")] bool? isFlexible = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -228,7 +242,11 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
                 ["is_general"] = isGeneral,
                 ["slip_alert_enabled"] = slipAlertEnabled,
                 ["reminder_enabled"] = reminderEnabled,
-                ["reminder_times"] = reminderTimes
+                ["reminder_times"] = reminderTimes,
+                ["days"] = days,
+                ["start_date"] = startDate,
+                ["is_bad_habit"] = isBadHabit,
+                ["is_flexible"] = isFlexible
             });
             if (dueTime is not null)
                 arguments["due_time"] = dueTime.Length == 0 ? null : dueTime;
@@ -520,6 +538,8 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description("Existing tag IDs")] string[]? tagIds = null,
         [Description("Repeat reminder JSON for any schedule: interval_minutes, optional active_start and active_end (HH:mm), and start_at_utc (UTC).")] string? repeatReminder = null,
         [Description("Days of the month (1 to 31) for a Month habit, for example [8, 15]. A short month uses its last day.")] int[]? monthDays = null,
+        [Description("Whether this is a one-time task with no date. Children must match their parent.")] bool? isGeneral = null,
+        [Description(StartDateDescription)] string? startDate = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -544,7 +564,9 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
                 ["reminder_enabled"] = reminderEnabled,
                 ["reminder_times"] = reminderTimes,
                 ["slip_alert_enabled"] = slipAlertEnabled,
-                ["tag_ids"] = tagIds
+                ["tag_ids"] = tagIds,
+                ["is_general"] = isGeneral,
+                ["start_date"] = startDate
             }.Where(pair => pair.Value is not null).ToDictionary(pair => pair.Key, pair => pair.Value);
             if (frequencyUnit is not null)
                 arguments["frequency_unit"] = frequencyUnit;
@@ -587,7 +609,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
     [McpServerTool(Name = "bulk_create_habits"), Description("Create multiple habits at once. Each habit can have sub-habits.")]
     public async Task<CallToolResult> BulkCreateHabits(
         ClaimsPrincipal user,
-        [Description("JSON array of habit objects. Each with: title (required), description, emoji, frequencyUnit (Day/Week/Month/Year), frequencyQuantity, isBadHabit, dueDate (YYYY-MM-DD), dueTime (HH:mm), endDate (YYYY-MM-DD), isGeneral, isFlexible, reminderEnabled, reminderTimes (minutes before dueTime), relativeReminders (array of minutes_before, or when and time), scheduledReminders (array of when day_before/same_day and time HH:mm), repeatReminder (object with interval_minutes and optional active_start, active_end, start_at_utc), checklistItems (array of text and is_checked), subHabits (array of habit objects). An unknown key fails the call. Without reminderEnabled, a reminder turns reminders on.")] string habitsJson,
+        [Description("JSON array of habit objects. Each with: title (required), description, emoji, frequencyUnit (Day/Week/Month/Year), frequencyQuantity, isBadHabit, dueDate (YYYY-MM-DD), dueTime (HH:mm), dueEndTime (HH:mm), startDate and endDate (YYYY-MM-DD), days (weekday names), intervalWeeks, monthDays, slipAlertEnabled, isGeneral, isFlexible, reminderEnabled, reminderTimes (minutes before dueTime), relativeReminders (array of minutes_before, or when and time), scheduledReminders (array of when day_before/same_day and time HH:mm), repeatReminder (object with interval_minutes and optional active_start, active_end, start_at_utc), checklistItems (array of text and is_checked), subHabits (array of habit objects). An unknown key fails the call. Without reminderEnabled, a reminder turns reminders on.")] string habitsJson,
         [Description("Confirmation token returned by confirm_agent_operation_v2, needed only when the server returns a pending confirmation.")] string? confirmationToken = null,
         CancellationToken cancellationToken = default)
     {
