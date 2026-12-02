@@ -268,7 +268,6 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
-          cache-from: type=gha,scope=api-image
 
       - name: Select production image
         id: image
@@ -423,7 +422,6 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
-          cache-from: type=gha,scope=api-image
 
       - name: Record image digest
         env:

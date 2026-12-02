@@ -57,9 +57,9 @@ public partial class ProcessUserChatCommandHandler
         return $"{ToolNameToPascalCase(call.Name)} requested via chat";
     }
 
-    private AiToolCallResult BuildToolCallResult(AiToolCall call, AgentOperationResult operationResult)
+    private AiToolCallResult BuildToolCallResult(AiToolCall call, AgentOperationResult operationResult, TurnPolicy policy)
     {
-        return new AiToolCallResult(
+        var result = new AiToolCallResult(
             call.Name,
             call.Id,
             operationResult.Status == AgentOperationStatus.Succeeded,
@@ -76,13 +76,14 @@ public partial class ProcessUserChatCommandHandler
                     instruction = SelectionRule
                 },
                 HabitMonthCard month => HabitMonthModelPayload.From(month),
-                PendingPreviewDiscard => new { status = "discarded", instruction = PendingPreviewDiscard.Instruction },
+                PendingPreviewDiscard => new { status = "discarded", instruction = policy.Instruction(PendingPreviewDiscard.Instruction) },
                 IReadOnlyList<ChecklistTemplateResponse> templates when !ModelPayloadBudget.Fits(templates) => ChecklistTemplateModelPayload.From(templates),
                 HabitRankingResponse ranking when !ModelPayloadBudget.Fits(ranking) => HabitRankingModelPayload.From(ranking),
                 _ => operationResult.Payload
             },
             operationResult.ReadBlock is null || operationResult.Payload is HabitListCard { Selection.RequiresAnswer: true }
                 ? null : "[[orbit:read:" + call.Id + "]]");
+        return result with { Payload = policy.ForModel(result.Payload) };
     }
 
     private static string? BuildToolError(AgentOperationResult operationResult)

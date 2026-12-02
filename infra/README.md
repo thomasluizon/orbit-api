@@ -65,6 +65,8 @@ The staging job of **Actions > Release API** builds and pushes the image. Then i
 
 `render_web_service.production_api` keeps the imported service `srv-d6tc2isr85hc739bf75g`, named `orbit-api`. It keeps the `starter` plan, the `ohio` region, the domain `api.useorbit.org`, `/health`, and a shutdown delay of 300 seconds. It pulls the public image `ghcr.io/<GHCR_OWNER>/orbit-api`. `production_api_digest` seeds the image, and `.github/workflows/release.yml` owns later releases. The service has no Render build and no pre-deploy command.
 
+Each image build restores the packages again and uses no GitHub Actions layer cache. BuildKit [sets no time limit on a cached layer download](https://github.com/moby/buildkit/blob/master/cache/remotecache/gha/gha.go), so a slow download can use the whole job limit.
+
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
 Production keeps the main-only selection and the healthy staging admission. The override `force_unstaged` bypasses only the current staging health. It still needs a successful staging digest record for the commit. A legacy record without a digest needs a new staging release of that commit.

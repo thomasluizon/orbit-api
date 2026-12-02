@@ -150,7 +150,7 @@ public sealed partial class PendingOperationChangePreviewerTests
         var preview = await Preview("create_habit", args.GetRawText());
         preview.Should().NotBeNull();
         var field = preview!.Items!.Single().Fields.Single(f => f.Field == "sub_habits");
-        field.ProposedValue!.Value.GetRawText().Should().Be(args.GetProperty("sub_habits").GetRawText());
+        field.ProposedValue!.Value.GetRawText().Should().Be(args.GetProperty("sub_habits").GetRawText()[..^2] + ",\"reminder_enabled\":true}]");
         field.NewValue.Should().Contain("09:00").And.Contain("10:00").And.Contain("minutes_before").And.Contain("Shoes").And.Contain("Health");
     }
 
@@ -899,7 +899,7 @@ public sealed partial class PendingOperationChangePreviewerTests
                 new(ScheduledReminderWhen.SameDay, new TimeOnly(9, 0)),
                 new(ScheduledReminderWhen.SameDay, new TimeOnly(10, 0)),
                 new(ScheduledReminderWhen.SameDay, new TimeOnly(11, 0)),
-                new(ScheduledReminderWhen.SameDay, new TimeOnly(12, 0))])).Value;
+                new(ScheduledReminderWhen.SameDay, new TimeOnly(12, 0))], ReminderEnabled: true)).Value;
         Setup([habit]);
 
         var preview = await Preview("bulk_update_habits", """{"filter":{"all":true},"updates":{"scheduled_reminders":[{"when":"same_day","time":"08:00"},{"when":"same_day","time":"09:00"},{"when":"same_day","time":"10:00"},{"when":"same_day","time":"11:00"},{"when":"same_day","time":"12:30"}]}}""");
@@ -920,7 +920,7 @@ public sealed partial class PendingOperationChangePreviewerTests
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
             UserId, "One", FrequencyUnit.Day, 1, new DateOnly(2026, 9, 25),
-            DueTime: new TimeOnly(0, 30), ReminderTimes: [15])).Value;
+            DueTime: new TimeOnly(0, 30), ReminderEnabled: true, ReminderTimes: [15])).Value;
         Setup([habit]);
 
         var preview = await Preview("bulk_update_habits", """{"filter":{"all":true},"updates":{"reminder_times":[60]}}""");
@@ -1096,4 +1096,19 @@ public sealed partial class PendingOperationChangePreviewerTests
     private static Habit CreateHabit(string title, string? emoji) =>
         Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
             UserId, title, FrequencyUnit.Day, 1, new DateOnly(2026, 9, 25), Emoji: emoji)).Value;
+
+    [Theory]
+    [InlineData("create_habit", """{"title":"A","due_time":"09:00","reminder_times":[30]}""")]
+    [InlineData("bulk_create_habits", """{"habits":[{"title":"A","scheduled_reminders":[{"when":"same_day","time":"08:00"}]}]}""")]
+    [InlineData("bulk_create_habits", """{"habits":[{"title":"A","sub_habits":[{"title":"B","reminder_times":[30]}]}]}""")]
+    [InlineData("bulk_create_habits", """{"habits":[{"habit_id":"{id}","title":"Water","reminder_times":[30]}]}""")]
+    [InlineData("update_habit", """{"habit_id":"{id}","reminder_times":[30]}""")]
+    [InlineData("bulk_update_habits", """{"filter":{"all":true},"updates":{"reminder_times":[30]}}""")]
+    public async Task ReminderListWithoutSwitch_PreviewShowsTheSwitch(string operation, string arguments)
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.General, UserId, "Water", null, null, new(2026, 9, 25))).Value;
+        Setup([habit]);
+        var fields = (await Preview(operation, arguments.Replace("{id}", habit.Id.ToString())))!.Items!.Single().Fields.ToDictionary(field => field.Field, field => field.NewValue);
+        (fields.GetValueOrDefault("sub_habits") ?? fields["reminder_enabled"]).Should().Match(value => value.ToLowerInvariant() == "true" || value.Contains("\"reminder_enabled\":true"));
+    }
 }
