@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
@@ -20,6 +21,19 @@ public class TurnPolicyTests
 
     private static AiToolCall BulkDelete(string id, params Habit[] habits) => new("bulk_delete_habits", id,
         JsonSerializer.SerializeToElement(new { habit_ids = habits.Select(habit => habit.Id) }));
+
+    [Fact]
+    public void For_ResolvesThePathFromTheFlagOnce()
+    {
+        var plan = ProcessUserChatCommandHandler.TurnPolicy.For([FeatureFlagKeys.AiChangePlan]);
+
+        ProcessUserChatCommandHandler.TurnPolicy.For([]).Should().BeSameAs(ProcessUserChatCommandHandler.TurnPolicy.Legacy);
+        ProcessUserChatCommandHandler.TurnPolicy.For(["other"]).ChangePlan.Should().BeFalse();
+        plan.ChangePlan.Should().BeTrue();
+        plan.Should().BeSameAs(ProcessUserChatCommandHandler.TurnPolicy.For(["other", FeatureFlagKeys.AiChangePlan]));
+        plan.IsExplicitCreate("Create a habit").Should().BeFalse();
+        ProcessUserChatCommandHandler.TurnPolicy.Legacy.IsExplicitCreate("Create a habit").Should().BeTrue();
+    }
 
     /// <summary>The duplicate guard refuses the write to an unread record before the old path builds the scope of the turn.</summary>
     [Fact]

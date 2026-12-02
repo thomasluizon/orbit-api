@@ -321,6 +321,37 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
+    /// The old path reads a replacement phrase and a tag word from the message. The flag path reads neither: a waiting
+    /// preview of an earlier turn still holds no second preview, and a create beside a tag word stays.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "Prepare a new one.", true, 1)]
+    [InlineData(true, "Prepare a new one.", true, 0)]
+    [InlineData(false, "Add the tag Health.", false, 0)]
+    [InlineData(true, "Add the tag Health.", false, 1)]
+    public async Task Replay_MessageReads_RunOnlyOffTheFlag(bool changePlan, string message, bool waiting, int prepared)
+    {
+        SetupResolutionAccount();
+        if (changePlan)
+            EnableChangePlan();
+        var bulk = new BulkCreateHabitsTool(_mediator);
+        var handler = CreateHandler(bulk);
+        var held = HoldReplayWrites(bulk);
+        if (waiting)
+        {
+            _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
+            _pendingOperationStore.FindHabitCreationReplacement(UserId, "Novo", null).Returns([Guid.NewGuid()]);
+        }
+        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(ReplayCall("bulk_create_habits", """{"habits":[{"title":"Novo","emoji":"🆕"}]}"""));
+        ReplyToReplay("Revise a prévia.");
+
+        await handler.Handle(new(UserId, message, History: [new ChatHistoryMessage("user", "Crie o hábito da prévia.")]), default);
+
+        held.Should().HaveCount(prepared);
+    }
+
+    /// <summary>
     /// A creation binds to the existing habit with its own title of only emoji or only punctuation, never to a habit with
     /// another such title.
     /// </summary>
