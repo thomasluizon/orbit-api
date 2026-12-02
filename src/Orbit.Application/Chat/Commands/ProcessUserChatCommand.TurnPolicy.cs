@@ -225,8 +225,8 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The path of the <c>ai_change_plan</c> flag. No server route and no intent read of the message decides for the model.
-    /// The tool declarations, the tool results, the selection guards and <c>ask</c> are those of <see cref="LegacyTurnPolicy"/>.
+    /// The path of the <c>ai_change_plan</c> flag. No server route, intent read or selection guard decides for the model,
+    /// and a tool result holds data or a typed error. The tool declarations and <c>ask</c> are those of <see cref="LegacyTurnPolicy"/>.
     /// </summary>
     private sealed class ChangePlanTurnPolicy : LegacyTurnPolicy
     {
@@ -255,9 +255,42 @@ public partial class ProcessUserChatCommandHandler
 
         public override bool IsExplicitCreate(string message) => false;
 
+        public override AgentOperationResult ReadSelectionOf(
+            AiToolCall call, AgentOperationResult operation, ProcessUserChatCommand request) =>
+            operation.Payload is HabitListCard { Selection: not null } card
+                ? operation with { Payload = card with { Selection = null } }
+                : operation;
+
+        public override void RecordReadSelection(ToolCallOutcome outcome, ToolExecutionAccumulator results)
+        {
+        }
+
+        public override SelectionScope RejectHeldSelections(ProcessUserChatCommand request, IReadOnlyList<AiToolCall> calls,
+            Dictionary<string, AiToolCall?> resolvedCalls, ToolExecutionAccumulator results,
+            Dictionary<string, ToolCallOutcome> outcomes) =>
+            SelectionScopeOf(request, resolvedCalls, results);
+
+        public override bool HoldsUnansweredSelection(AiToolCall call, AiToolCall? resolved, ToolExecutionAccumulator results,
+            SelectionScope scope, Dictionary<string, ToolCallOutcome> outcomes) => false;
+
+        public override Task<bool> TryIssueSelectionPickListAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            IReadOnlyList<AiToolCall> calls, IReadOnlyDictionary<string, ToolCallOutcome> outcomes,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, CancellationToken ct) =>
+            Task.FromResult(false);
+
+        public override bool YieldsAskToOfferDefault(ProcessUserChatCommand request, ChatContext context) => false;
+
         public override string HabitTargetContext(string accountContext, ChatContext context) => accountContext;
 
         public override string AskContext(string dynamicContext, ProcessUserChatCommand request) =>
             string.Join(Environment.NewLine, dynamicContext, "Supported ask forms: " + SupportedAskForms(request));
+
+        public override string? Instruction(string text) => null;
+
+        public override object? ForModel(object? payload) => WithoutInstruction(payload);
+
+        public override AiToolCallResult Failed(AiToolCall call, string code, string instruction,
+            IReadOnlyDictionary<string, object?>? details = null) =>
+            TypedToolError(call, code, details);
     }
 }

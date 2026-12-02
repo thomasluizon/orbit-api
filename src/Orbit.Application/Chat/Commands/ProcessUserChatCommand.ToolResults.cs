@@ -86,6 +86,25 @@ public partial class ProcessUserChatCommandHandler
         return result with { Payload = policy.ForModel(result.Payload) };
     }
 
+    private static readonly JsonSerializerOptions ModelPayloadJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>
+    /// A read payload on the <c>ai_change_plan</c> path keeps its data and loses its instruction. The instruction of a
+    /// shortened habit month, template list or ranking page moves to the chat description of its tool on that path.
+    /// </summary>
+    internal static object? WithoutInstruction(object? payload)
+    {
+        if (payload is not (HabitMonthModelPayload or ChecklistTemplateModelPayload or HabitRankingModelPayload)
+            || JsonSerializer.SerializeToNode(payload, payload.GetType(), ModelPayloadJson) is not JsonObject node)
+            return payload;
+        node.Remove("instruction");
+        return node;
+    }
+
     private static string? BuildToolError(AgentOperationResult operationResult)
     {
         return operationResult.Status switch
