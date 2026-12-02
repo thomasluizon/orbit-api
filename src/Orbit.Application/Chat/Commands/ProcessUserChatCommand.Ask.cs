@@ -22,7 +22,7 @@ public partial class ProcessUserChatCommandHandler
             && request.ClientContext.PartKinds?.Any(IsAskKind) == true
             && !context.EnabledFeatureFlags.Contains(FeatureFlagKeys.AiAskBlocksDisabled)
             && !context.EnabledFeatureFlags.Contains(FeatureFlagKeys.AiPartsDisabled)
-            && !HasSupportedOfferDefault(request, context);
+            && !context.Policy.YieldsAskToOfferDefault(request, context);
 
     /// <summary>
     /// An offer-enabled create turn with a server default (a fitting owned parent, an active goal or a repeat
@@ -49,6 +49,12 @@ public partial class ProcessUserChatCommandHandler
     {
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
         call = call with { Args = AskTool.ExecutionArguments(call.Args) };
+        return await results.Policy.ExecuteAskAsync(this, call, request, results, ct);
+    }
+
+    private async Task<ToolCallOutcome> ExecuteLegacyAskAsync(AiToolCall call, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, CancellationToken ct)
+    {
         results.CanRetryAsk = false;
         PreserveAskRecordSelection(call.Args, request.UserId, results);
         ToolCallOutcome Failed(string key, string error) => new(new AiToolCallResult(call.Name, call.Id, false, null, null,
@@ -206,7 +212,7 @@ public partial class ProcessUserChatCommandHandler
     private void RefreshAskSchema(AiConversationContext? conversation, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results)
     {
-        if (conversation is null || (!results.HasSuccessfulAccountRead && results.MissingHabitDrafts.Count == 0) || !AskEnabled(request, context)
+        if (!context.Policy.RefreshesAskSchema || conversation is null || (!results.HasSuccessfulAccountRead && results.MissingHabitDrafts.Count == 0) || !AskEnabled(request, context)
             || ai.ToolRegistry.GetTool("ask") is not AskTool ask)
             return;
         conversation.ToolDeclarationUpdates = [new
