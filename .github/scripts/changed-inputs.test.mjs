@@ -137,3 +137,20 @@ test('an unknown group fails instead of skipping work', () => {
   assert.equal(result.status, 2)
   assert.match(result.stderr, /unknown input group: everything/)
 })
+
+/** orbit-drive sends a barrier failure to the owner by its step name: https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs */
+test('Unit Tests runs the migration guards on a pull request, with the deployment barriers after the build', () => {
+  const workflow = readFileSync(new URL('../workflows/test.yml', import.meta.url), 'utf8')
+  const job = workflow.split('\n    name: Unit Tests\n')[1].split(/^ {2}[\w-]+:$/m)[0]
+  const steps = job.split(/^ {6}- /m)
+  const index = name => steps.findIndex(step => step.startsWith(`name: ${name}\n`))
+  const setup = index('Setup .NET')
+  for (const name of ['Fail on edits to applied migrations', 'Fail on non-idempotent raw index SQL in new migrations']) {
+    assert.ok(index(name) >= 0 && index(name) < setup, name)
+    assert.ok(steps[index(name)].startsWith(`name: ${name}\n        if: github.event_name == 'pull_request'\n`), name)
+  }
+  const barrier = index('Require deployment barriers for schema contractions')
+  assert.ok(barrier > index('Build'))
+  assert.match(steps[barrier], /if: github\.event_name == 'pull_request' && steps\.inputs\.outputs\.tests == 'true'\n {8}env:\n {10}ORBIT_MIGRATION_GUARD_BASE: origin\/\$\{\{ github\.base_ref \}\}\n {8}run: dotnet test .*~RollingMigrationGateTests\|FullyQualifiedName~MigrationLockGateTests/)
+  assert.equal(workflow.match(/ORBIT_MIGRATION_GUARD_BASE:/g).length, 1)
+})
