@@ -13,8 +13,9 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The one owner of the path of a turn. The handler resolves it once from the enabled flags and asks it each
-    /// decision that differs by path: which routes read the words of the person and what the prompt and the tool
-    /// declarations say. <see cref="LegacyTurnPolicy"/> is the only path today.
+    /// decision that differs by path: which routes and guards read the words of the person, what the prompt and the
+    /// tool declarations say, and how a tool result reaches the model. <see cref="LegacyTurnPolicy"/> is the only path
+    /// today.
     /// </summary>
     internal abstract class TurnPolicy
     {
@@ -42,6 +43,29 @@ public partial class ProcessUserChatCommandHandler
 
         public abstract bool IsExplicitCreate(string message);
 
+        public abstract AgentOperationResult ReadSelectionOf(
+            AiToolCall call, AgentOperationResult operation, ProcessUserChatCommand request);
+
+        public abstract void RecordReadSelection(ToolCallOutcome outcome, ToolExecutionAccumulator results);
+
+        public abstract SelectionScope RejectHeldSelections(ProcessUserChatCommand request, IReadOnlyList<AiToolCall> calls,
+            Dictionary<string, AiToolCall?> resolvedCalls, ToolExecutionAccumulator results,
+            Dictionary<string, ToolCallOutcome> outcomes);
+
+        public abstract bool HoldsUnansweredSelection(AiToolCall call, AiToolCall? resolved, ToolExecutionAccumulator results,
+            SelectionScope scope, Dictionary<string, ToolCallOutcome> outcomes);
+
+        public abstract Task<bool> TryIssueSelectionPickListAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            IReadOnlyList<AiToolCall> calls, IReadOnlyDictionary<string, ToolCallOutcome> outcomes,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, CancellationToken ct);
+
+        public abstract bool YieldsAskToOfferDefault(ProcessUserChatCommand request, ChatContext context);
+
+        public abstract bool RefreshesAskSchema { get; }
+
+        public abstract Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
+            ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct);
+
         public abstract string HabitTargetContext(string accountContext, ChatContext context);
 
         public abstract string AskContext(string dynamicContext, ProcessUserChatCommand request);
@@ -49,6 +73,29 @@ public partial class ProcessUserChatCommandHandler
         public abstract string ToolDescription(IAiTool tool);
 
         public abstract object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition);
+
+        public abstract string? Instruction(string text);
+
+        public abstract object? ForModel(object? payload);
+
+        /// <summary>The path sends either <paramref name="instruction"/> or the typed <paramref name="code"/> and <paramref name="details"/>.</summary>
+        public abstract AiToolCallResult Failed(AiToolCall call, string code, string instruction,
+            IReadOnlyDictionary<string, object?>? details = null);
+
+        public ToolCallOutcome FailedOutcome(AiToolCall call, string code, string instruction, ActionResult? action,
+            IReadOnlyDictionary<string, object?>? details = null) =>
+            new(Failed(call, code, instruction, details), action, null, null, null, FailureKey: code);
+    }
+
+    /// <summary>The typed error of a tool call: <c>{ error, ...details }</c> with the code as its error text.</summary>
+    internal static AiToolCallResult TypedToolError(AiToolCall call, string code,
+        IReadOnlyDictionary<string, object?>? details = null)
+    {
+        var payload = new Dictionary<string, object?>(StringComparer.Ordinal) { ["error"] = code };
+        if (details is not null)
+            foreach (var (key, value) in details)
+                payload[key] = value;
+        return new AiToolCallResult(call.Name, call.Id, false, null, null, code, payload);
     }
 
     private sealed class LegacyTurnPolicy : TurnPolicy
@@ -78,6 +125,63 @@ public partial class ProcessUserChatCommandHandler
 
         public override bool IsExplicitCreate(string message) => IsExplicitHabitCreate(message);
 
+        public override AgentOperationResult ReadSelectionOf(
+            AiToolCall call, AgentOperationResult operation, ProcessUserChatCommand request) =>
+            ResolveNamedSelection(call, operation, request.Message);
+
+        public override void RecordReadSelection(ToolCallOutcome outcome, ToolExecutionAccumulator results)
+        {
+            if (outcome.OperationResult is not
+                {
+                    Status: AgentOperationStatus.Succeeded,
+                    Payload: HabitListCard { Selection: { } selection }
+                })
+                return;
+            if (selection.RequiresAnswer)
+                results.PendingSelection ??= selection;
+            if (selection.RequiresAnswer || selection.Reference is not null)
+                results.SelectionCandidates.Add(selection);
+        }
+
+        public override SelectionScope RejectHeldSelections(ProcessUserChatCommand request, IReadOnlyList<AiToolCall> calls,
+            Dictionary<string, AiToolCall?> resolvedCalls, ToolExecutionAccumulator results,
+            Dictionary<string, ToolCallOutcome> outcomes)
+        {
+            RejectUnreadDuplicateTargets(calls, resolvedCalls, results, outcomes);
+            return RejectUnansweredSelections(calls, resolvedCalls, results, outcomes,
+                SelectionScopeOf(request, resolvedCalls, results));
+        }
+
+        public override bool HoldsUnansweredSelection(AiToolCall call, AiToolCall? resolved, ToolExecutionAccumulator results,
+            SelectionScope scope, Dictionary<string, ToolCallOutcome> outcomes)
+        {
+            if (resolved is null)
+                return false;
+            var verdict = SelectionForWrite(resolved, results, scope);
+            if (verdict.Unanswered is { } unanswered)
+            {
+                results.PendingSelection = unanswered;
+                outcomes[call.Id] = SelectionRequiredOutcome(call);
+                return true;
+            }
+            SettleSelections(results, verdict.Settled);
+            return false;
+        }
+
+        public override Task<bool> TryIssueSelectionPickListAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            IReadOnlyList<AiToolCall> calls, IReadOnlyDictionary<string, ToolCallOutcome> outcomes,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, CancellationToken ct) =>
+            handler.TryIssueSelectionPickListAsync(response, calls, outcomes, request, context, results, ct);
+
+        public override bool YieldsAskToOfferDefault(ProcessUserChatCommand request, ChatContext context) =>
+            HasSupportedOfferDefault(request, context);
+
+        public override bool RefreshesAskSchema => true;
+
+        public override Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
+            ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
+            handler.ExecuteLegacyAskAsync(call, request, results, ct);
+
         public override string HabitTargetContext(string accountContext, ChatContext context)
         {
             var habitTargets = Chat.HabitTargetContext.Build(context.PromptHabits, context.UserHabits);
@@ -102,5 +206,13 @@ public partial class ProcessUserChatCommandHandler
 
         public override object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition) =>
             ChatToolSchema(tool, client, composition);
+
+        public override string? Instruction(string text) => text;
+
+        public override object? ForModel(object? payload) => payload;
+
+        public override AiToolCallResult Failed(AiToolCall call, string code, string instruction,
+            IReadOnlyDictionary<string, object?>? details = null) =>
+            new(call.Name, call.Id, false, null, null, instruction);
     }
 }
