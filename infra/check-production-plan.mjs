@@ -26,6 +26,27 @@ function changedPaths(before, after, path = []) {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .flatMap(key => changedPaths(before[key], after[key], [...path, key]))
 }
+const hasSensitive = value => value === true || ((isObject(value) || Array.isArray(value)) && Object.values(value).some(hasSensitive))
+function isSensitivePath(marker, path) {
+  let current = marker
+  for (const key of path.split('.')) {
+    if (current === true) return true
+    if (!isObject(current) || !Object.hasOwn(current, key)) return false
+    current = current[key]
+  }
+  return hasSensitive(current)
+}
+function formatPath(change, path) {
+  return isSensitivePath(change.before_sensitive, path) || isSensitivePath(change.after_sensitive, path)
+    ? `${path} (sensitive)` : path
+}
+function formatChange(change) {
+  const actions = change.actions.join(', ')
+  if ((change.actions.length === 1 && (actions === 'create' || actions === 'delete')) || !isObject(change.before) || !isObject(change.after))
+    return actions
+  const paths = changedPaths(change.before, change.after).map(path => formatPath(change, path))
+  return paths.length > 0 ? `${actions} (${paths.join(', ')})` : actions
+}
 function isReleaseImageDrift(resource) {
   if (!resource.address.startsWith('render_web_service.') || JSON.stringify(resource.change?.actions) !== '["update"]') return false
   const paths = changedPaths(resource.change.before, resource.change.after)
@@ -42,7 +63,7 @@ function checkValues(address, change) {
     .map(side => `Production Ses__FromEmail differs from the reviewed sender (${side})`)
 }
 function checkResource({ address, change }) {
-  const issues = JSON.stringify(change?.actions) === '["no-op"]' ? [] : [`Unexpected production change to ${address}`]
+  const issues = JSON.stringify(change?.actions) === '["no-op"]' ? [] : [`Unexpected production change to ${address}: ${formatChange(change)}`]
   return [...issues, ...checkValues(address, change)]
 }
 export function checkProductionPlan(plan) {
@@ -59,7 +80,7 @@ export function checkProductionPlan(plan) {
   }
   for (const resource of plan.resource_drift ?? []) {
     if (isGuarded(resource.address) && JSON.stringify(resource.change?.actions) !== '["no-op"]' && !isReleaseImageDrift(resource))
-      issues.push(`Production drift detected on ${resource.address}`)
+      issues.push(`Production drift detected on ${resource.address}: ${formatChange(resource.change)}`)
   }
   return issues
 }
