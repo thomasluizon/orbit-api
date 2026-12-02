@@ -899,7 +899,7 @@ public sealed partial class PendingOperationChangePreviewerTests
                 new(ScheduledReminderWhen.SameDay, new TimeOnly(9, 0)),
                 new(ScheduledReminderWhen.SameDay, new TimeOnly(10, 0)),
                 new(ScheduledReminderWhen.SameDay, new TimeOnly(11, 0)),
-                new(ScheduledReminderWhen.SameDay, new TimeOnly(12, 0))])).Value;
+                new(ScheduledReminderWhen.SameDay, new TimeOnly(12, 0))], ReminderEnabled: true)).Value;
         Setup([habit]);
 
         var preview = await Preview("bulk_update_habits", """{"filter":{"all":true},"updates":{"scheduled_reminders":[{"when":"same_day","time":"08:00"},{"when":"same_day","time":"09:00"},{"when":"same_day","time":"10:00"},{"when":"same_day","time":"11:00"},{"when":"same_day","time":"12:30"}]}}""");
@@ -920,7 +920,7 @@ public sealed partial class PendingOperationChangePreviewerTests
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
             UserId, "One", FrequencyUnit.Day, 1, new DateOnly(2026, 9, 25),
-            DueTime: new TimeOnly(0, 30), ReminderTimes: [15])).Value;
+            DueTime: new TimeOnly(0, 30), ReminderEnabled: true, ReminderTimes: [15])).Value;
         Setup([habit]);
 
         var preview = await Preview("bulk_update_habits", """{"filter":{"all":true},"updates":{"reminder_times":[60]}}""");

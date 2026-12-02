@@ -357,7 +357,7 @@ public partial class BulkCreateHabitsTool(
             Emoji: JsonArgumentParser.GetOptionalString(el, "emoji"),
             IntervalWeeks: oneTime ? null : JsonArgumentParser.GetOptionalInt(el, IntervalWeeks),
             MonthDays: oneTime ? null : JsonArgumentParser.ParseIntArray(el, MonthDays),
-            ReminderEnabled: JsonArgumentParser.GetOptionalBool(el, "reminder_enabled") ?? RepeatReminderToolArguments.Parse(el) is not null,
+            ReminderEnabled: ReminderSwitchArguments.Resolve(el) ?? false,
             ReminderTimes: JsonArgumentParser.ParseIntArray(el, "reminder_times"),
             ScheduledReminders: JsonArgumentParser.ParseScheduledReminders(el),
             RelativeReminders: JsonArgumentParser.ParseRelativeReminders(el),
