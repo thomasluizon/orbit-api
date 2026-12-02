@@ -138,6 +138,16 @@ for (const event of ['push', 'workflow_dispatch', 'schedule']) {
   })
 }
 
+// orbit-drive (orbit-ui-mobile tools/lib/github.mjs) sends a barrier failure to the owner only by its check and step names.
+test('Unit Tests keeps the deployment barriers as a named step after the build', () => {
+  const workflow = readFileSync(new URL('../workflows/test.yml', import.meta.url), 'utf8')
+  const steps = workflow.split('\n    name: Unit Tests\n')[1].split(/^ {6}- /m)
+  const barrier = steps.findIndex(step => step.startsWith('name: Require deployment barriers for schema contractions\n'))
+  assert.ok(barrier > steps.findIndex(step => step.startsWith('name: Build\n')))
+  assert.match(steps[barrier], /if: github\.event_name == 'pull_request' && steps\.inputs\.outputs\.tests == 'true'\n {8}env:\n {10}ORBIT_MIGRATION_GUARD_BASE: origin\/\$\{\{ github\.base_ref \}\}\n {8}run: dotnet test .*~RollingMigrationGateTests\|FullyQualifiedName~MigrationLockGateTests/)
+  assert.equal(workflow.match(/ORBIT_MIGRATION_GUARD_BASE:/g).length, 1)
+})
+
 test('an unknown group fails instead of skipping work', () => {
   const result = run(null, 'push', ['tests', 'everything'])
   assert.equal(result.status, 2)

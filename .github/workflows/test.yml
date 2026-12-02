@@ -188,6 +188,13 @@ jobs:
       - name: Build
         run: dotnet build --no-restore
 
+      # orbit-drive reads this step name. The repository case of the rolling gate runs only here, because it returns early without a base.
+      - name: Require deployment barriers for schema contractions
+        if: github.event_name == 'pull_request' && steps.inputs.outputs.tests == 'true'
+        env:
+          ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
+        run: dotnet test tests/Orbit.Infrastructure.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
+
       - name: Fail if committed OpenAPI documents are stale
         run: python3 .github/scripts/openapi_artifacts.py freshness
 
@@ -197,8 +204,6 @@ jobs:
         if: steps.inputs.outputs.tests == 'true'
         env:
           ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
-          # RollingMigrationGateTests returns early without a base, so a pull request run sets it.
-          ORBIT_MIGRATION_GUARD_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: |
           set -uo pipefail
           coverage=(--no-build --collect:"XPlat Code Coverage" --settings coverlet.runsettings --results-directory ./TestResults)
