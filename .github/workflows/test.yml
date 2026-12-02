@@ -88,6 +88,8 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      barrier: ${{ steps.barrier.outcome }}
     services:
       postgres:
         image: postgres:17
@@ -204,6 +206,7 @@ jobs:
 
       # orbit-drive reads this step name. The repository case of the rolling gate runs only here, because it returns early without a base.
       - name: Require deployment barriers for schema contractions
+        id: barrier
         if: github.event_name == 'pull_request' && steps.inputs.outputs.tests == 'true'
         env:
           ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
@@ -266,6 +269,20 @@ jobs:
         with:
           path: ~/.sonar/cache
           key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
+
+  # orbit-drive parks a barrier failure for the owner only under this job name and step name. The job starts only after that failure.
+  # https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs
+  migration-guard:
+    name: Guard Migrations
+    needs: unit-tests
+    if: ${{ !cancelled() && needs.unit-tests.outputs.barrier == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require deployment barriers for schema contractions
+        run: |
+          echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
+          exit 1
 
   openapi-breaking:
     name: OpenAPI Breaking-Change Gate
