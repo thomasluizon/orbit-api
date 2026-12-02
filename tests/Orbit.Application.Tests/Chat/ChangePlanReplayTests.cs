@@ -126,6 +126,19 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle().Which.Block.Should().BeOfType<AiPickListBlock>();
     }
 
+    [Theory]
+    [InlineData("en", "Help me remember to drink water throughout the day.")]
+    [InlineData("pt-BR", "Me ajude a lembrar de beber água ao longo do dia.")]
+    public async Task ChangePlan_CreateTurnWithASupportedDefaultKeepsAsk(string locale, string message)
+    {
+        EnableChangePlan();
+
+        var request = await SentRequestAsync(locale, message);
+
+        request.ToolDeclarations.Select(value => JsonSerializer.SerializeToElement(value).GetProperty("name").GetString())
+            .Should().Contain("ask");
+    }
+
     [Fact]
     public void ChangePlanReadPayload_KeepsItsDataAndLosesItsInstruction()
     {
@@ -133,13 +146,23 @@ public partial class ProcessUserChatCommandHandlerTests
             Guid.NewGuid(), $"Template {index} with a long name", [.. Enumerable.Range(0, 20).Select(item => $"Item {item} of a long list")])).ToArray();
         var payload = ChecklistTemplateModelPayload.From(templates);
 
-        var stripped = JsonSerializer.SerializeToElement(ProcessUserChatCommandHandler.WithoutInstruction(payload));
+        var plan = ProcessUserChatCommandHandler.TurnPolicy.For([FeatureFlagKeys.AiChangePlan]);
+        var day = new DateOnly(2026, 11, 18);
+        object[] shortened = [payload, HabitMonthModelPayload.From(new(day, day, day, 1, new([], []))),
+            new HabitRankingModelPayload("id", "token", "revision", new(day, day, "UTC", "completions", default!, 10, 0),
+                [], new Dictionary<string, string>(), 0, 0, true, null, 0)];
+        foreach (var read in shortened)
+        {
+            JsonSerializer.Serialize(plan.ForModel(read)).Should().NotContainEquivalentOf("\"instruction\"");
+            JsonSerializer.Serialize(ProcessUserChatCommandHandler.TurnPolicy.Legacy.ForModel(read))
+                .Should().ContainEquivalentOf("\"instruction\"");
+        }
+
+        var stripped = JsonSerializer.SerializeToElement(plan.ForModel(payload));
 
         stripped.TryGetProperty("instruction", out _).Should().BeFalse();
         stripped.GetProperty("totalCount").GetInt32().Should().Be(400);
         stripped.GetProperty("templates").GetArrayLength().Should().Be(payload.Templates.Count);
-        JsonSerializer.SerializeToElement(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            .GetProperty("instruction").GetString().Should().NotBeNullOrEmpty();
-        ProcessUserChatCommandHandler.WithoutInstruction("plain data").Should().Be("plain data");
+        plan.ForModel("plain data").Should().Be("plain data");
     }
 }

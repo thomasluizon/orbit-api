@@ -78,8 +78,27 @@ public class TurnPolicyTests
         outcomes.Should().BeEmpty();
         resolved.Values.Should().OnlyContain(call => call != null);
         scope.TurnWrites.Select(write => write.Id).Should().BeEquivalentTo([first.Id, second.Id]);
-        results.Policy.HoldsUnansweredSelection(first, first, results, scope, outcomes).Should().BeFalse();
-        outcomes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReadSelection_IsRecordedAndHoldsAWriteOnlyOffTheFlag(bool changePlan)
+    {
+        var habit = CreateHabit();
+        HabitListCardItem item = new(habit.Id.ToString(), habit.Title, null, 0, false, "general");
+        var selection = new HabitSelectionCandidates(null, [item], true);
+        var policy = ProcessUserChatCommandHandler.TurnPolicy.For(changePlan ? [FeatureFlagKeys.AiChangePlan] : []);
+        var results = new ProcessUserChatCommandHandler.ToolExecutionAccumulator { AllHabits = [habit], Policy = policy };
+        var write = BulkDelete("write", habit);
+        var read = new AgentOperationResult("query_habits", "query_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None,
+            AgentOperationStatus.Succeeded, Payload: new HabitListCard("all", [item]) { Selection = selection });
+
+        policy.RecordReadSelection(new(new("query_habits", "read", true, null, null, null), null, read, null, null), results);
+
+        results.PendingSelection.Should().Be(changePlan ? null : selection);
+        results.PendingSelection = selection;
+        policy.HoldsUnansweredSelection(write, write, results, new("delete it", [write]), []).Should().Be(!changePlan);
     }
 
     [Fact]
