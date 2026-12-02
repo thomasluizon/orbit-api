@@ -24,6 +24,26 @@ public class SystemPromptBuilderTests
             .Should().Be(builder.BuildStatic(request));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildStatic_OldPath_KeepsTheRuleSectionsAndIgnoresTheShortPrompt(bool blockFirst)
+    {
+        var builder = new SystemPromptBuilder();
+        var request = new PromptBuildRequest([], BlockFirstComposition: blockFirst);
+
+        var prompt = builder.BuildStatic(request);
+
+        prompt.Should().ContainAll(
+            "5a. TARGET SELECTION",
+            "HABIT CLARIFICATION",
+            "## Clarification Cards (NeedsClarification)",
+            "## Structuring Strategy",
+            "20. BULK ACTIONS");
+        prompt.Should().NotContain("Act on the most likely interpretation");
+        builder.BuildStatic(request with { ChangePlan = false }).Should().Be(prompt);
+    }
+
     [Fact]
     public void BuildStatic_KeepsSharedHabitGuidanceOnce()
     {

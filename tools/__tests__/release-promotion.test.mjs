@@ -55,7 +55,7 @@ process.exitCode = ${exit}
     cwd: root, encoding: "utf8", timeout: 5000,
     env: {
       ...process.env, PATH: `${directory}:${process.env.PATH}`, COMMIT_SHA: sha,
-      FORCE_UNSTAGED: String(forceUnstaged), OVERRIDE_REASON: "", RENDER_EXPORT_ID: "", IMAGE_DIGEST: digest, GITHUB_REPOSITORY: "thomasluizon/orbit-api",
+      FORCE_UNSTAGED: String(forceUnstaged), OVERRIDE_REASON: "", RENDER_EXPORT_ID: "", IMAGE_DIGEST: digest, IMAGE_OWNER: "example-owner", GITHUB_REPOSITORY: "thomasluizon/orbit-api",
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RENDER_LOG_URL: "https://dashboard.render.com/web/service/deploys/deploy",
       ...imageEnvironment,
     },

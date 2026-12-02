@@ -25,7 +25,7 @@ These rules override a project rule that conflicts with them.
 
 ## Cross-repo parity
 
-The TypeScript consumer is `thomasluizon/orbit-ui-mobile`. It holds the Next.js web app, the Expo mobile app and `@orbit/shared`. Update the consumer in the same session as the API change.
+The TypeScript consumer is the orbit-ui-mobile repository. It holds the Next.js web app, the Expo mobile app and `@orbit/shared`. Update the consumer in the same session as the API change.
 
 | API change | Consumer change |
 |---|---|
@@ -39,7 +39,7 @@ Make a DTO change append-only and deploy the API first. A breaking change uses e
 
 - Name a branch `feature/`, `fix/` or `chore/`. Squash merge only. Never reuse a merged branch.
 - Never use `--no-verify` or `--no-gpg-sign`.
-- Write `Tracks thomasluizon/orbit-tickets#N` in the pull request body. Never write `Closes`.
+- Write `Tracks <ticket repository>#N` in the pull request body, with the ticket repository named as in `.claude/orchestrator.json` of orbit-ui-mobile. Never write `Closes`.
 - The server refuses an admin merge and a direct push to `main`. If a merge needs an override, stop and ask the owner.
 - The Pullfrog prompt lives in its console. It changes only by an owner decision.
 - `lefthook.yml` runs `dotnet format` and the dash check on the staged files. Run `lefthook install` once in each clone.

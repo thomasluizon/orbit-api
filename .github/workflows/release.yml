@@ -46,7 +46,15 @@ jobs:
       checks: read
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
+      image_owner: ${{ steps.owner.outputs.owner }}
     steps:
+      - name: Resolve lowercase image owner
+        id: owner
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+
       - name: Validate release selection
         id: selection
         env:
@@ -140,6 +148,7 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       RENDER_SERVICE_ID: ${{ vars.RENDER_PRODUCTION_SERVICE_ID }}
       COMMIT_SHA: ${{ needs.prepare.outputs.sha }}
+      IMAGE_OWNER: ${{ needs.prepare.outputs.image_owner }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -215,7 +224,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "Verified staging deployment: $deployment_id"
-            echo "Promoting ghcr.io/thomasluizon/orbit-api@$digest for $COMMIT_SHA"
+            echo "Promoting ghcr.io/$IMAGE_OWNER/orbit-api@$digest for $COMMIT_SHA"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - if: inputs.force_unstaged && steps.staging_image.outputs.build_required == 'true'
@@ -254,10 +263,10 @@ jobs:
           platforms: linux/amd64
           push: true
           provenance: false
-          tags: ghcr.io/thomasluizon/orbit-api:${{ needs.prepare.outputs.sha }}
+          tags: ghcr.io/${{ env.IMAGE_OWNER }}/orbit-api:${{ needs.prepare.outputs.sha }}
           build-args: API_COMMIT_SHA=${{ needs.prepare.outputs.sha }}
           labels: |
-            org.opencontainers.image.source=https://github.com/thomasluizon/orbit-api
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
           cache-from: type=gha,scope=api-image
 
@@ -274,7 +283,7 @@ jobs:
             exit 1
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Selected ghcr.io/thomasluizon/orbit-api@$digest for $COMMIT_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Selected ghcr.io/$IMAGE_OWNER/orbit-api@$digest for $COMMIT_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require production migration export
         id: backup
@@ -307,7 +316,7 @@ jobs:
           live_commit=$(render_request GET "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" --get \
             --data-urlencode 'status=live' --data-urlencode 'limit=1' |
             jq -er '.[0].deploy.image.ref')
-          if [ "$live_commit" != "ghcr.io/thomasluizon/orbit-api@$IMAGE_DIGEST" ]; then
+          if [ "$live_commit" != "ghcr.io/$IMAGE_OWNER/orbit-api@$IMAGE_DIGEST" ]; then
             echo "::error::Render now serves $live_commit, not the released image digest $IMAGE_DIGEST"
             exit 1
           fi
@@ -346,7 +355,7 @@ jobs:
           {
             echo '## API production release'
             echo "Deployed SHA: $COMMIT_SHA"
-            echo "Deployed image: ghcr.io/thomasluizon/orbit-api@$IMAGE_DIGEST"
+            echo "Deployed image: ghcr.io/$IMAGE_OWNER/orbit-api@$IMAGE_DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
 
   staging:
@@ -364,6 +373,7 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       RENDER_SERVICE_ID: ${{ vars.RENDER_STAGING_SERVICE_ID }}
       COMMIT_SHA: ${{ needs.prepare.outputs.sha }}
+      IMAGE_OWNER: ${{ needs.prepare.outputs.image_owner }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -408,10 +418,10 @@ jobs:
           platforms: linux/amd64
           push: true
           provenance: false
-          tags: ghcr.io/thomasluizon/orbit-api:${{ needs.prepare.outputs.sha }}
+          tags: ghcr.io/${{ env.IMAGE_OWNER }}/orbit-api:${{ needs.prepare.outputs.sha }}
           build-args: API_COMMIT_SHA=${{ needs.prepare.outputs.sha }}
           labels: |
-            org.opencontainers.image.source=https://github.com/thomasluizon/orbit-api
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
           cache-from: type=gha,scope=api-image
 
@@ -424,7 +434,7 @@ jobs:
             echo '::error::Image build did not return a sha256 digest'
             exit 1
           fi
-          echo "Pushed ghcr.io/thomasluizon/orbit-api@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed ghcr.io/$IMAGE_OWNER/orbit-api@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Trigger and monitor Render deploy
         id: render
@@ -451,7 +461,7 @@ jobs:
           live_commit=$(render_request GET "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" --get \
             --data-urlencode 'status=live' --data-urlencode 'limit=1' |
             jq -er '.[0].deploy.image.ref')
-          if [ "$live_commit" != "ghcr.io/thomasluizon/orbit-api@$IMAGE_DIGEST" ]; then
+          if [ "$live_commit" != "ghcr.io/$IMAGE_OWNER/orbit-api@$IMAGE_DIGEST" ]; then
             echo "::error::Render now serves $live_commit, not the released image digest $IMAGE_DIGEST"
             exit 1
           fi
@@ -499,5 +509,5 @@ jobs:
           {
             echo '## API staging release'
             echo "Deployed SHA: $COMMIT_SHA"
-            echo "Deployed image: ghcr.io/thomasluizon/orbit-api@$IMAGE_DIGEST"
+            echo "Deployed image: ghcr.io/$IMAGE_OWNER/orbit-api@$IMAGE_DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"

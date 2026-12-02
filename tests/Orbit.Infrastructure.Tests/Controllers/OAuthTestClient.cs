@@ -1,4 +1,6 @@
+using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Orbit.Api.OAuth;
 using MediatR;
 using Orbit.Domain.Entities;
@@ -27,6 +29,14 @@ internal static class OAuthTestClient
         var handler = new RegisterOAuthClientCommandHandler(clients, work);
         mediator.Send(Arg.Any<RegisterOAuthClientCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => handler.Handle(call.Arg<RegisterOAuthClientCommand>(), call.Arg<CancellationToken>()));
+    }
+
+    internal static void ErrorPage(IActionResult result)
+    {
+        var page = result.Should().BeOfType<ContentResult>().Subject;
+        page.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        page.ContentType.Should().Be("text/html");
+        page.Content.Should().Contain("<html").And.NotContain("\"error\"");
     }
 
     internal static string CookieName(string state) => "orbit_oauth_" + Hash(state);

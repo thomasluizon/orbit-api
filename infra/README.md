@@ -57,13 +57,13 @@ Render provider v1.9.1 always sends `MaintenanceMode` in the web service update 
 
 ## Staging API image source
 
-`render_web_service.staging_api` declares the public image `ghcr.io/thomasluizon/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
+`render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
 
-The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/thomasluizon/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
+The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/<GHCR_OWNER>/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
 
 ## Production API image source
 
-`render_web_service.production_api` keeps the imported service `srv-d6tc2isr85hc739bf75g`, named `orbit-api`. It keeps the `starter` plan, the `ohio` region, the domain `api.useorbit.org`, `/health`, and a shutdown delay of 300 seconds. It pulls the public image `ghcr.io/thomasluizon/orbit-api`. `production_api_digest` seeds the image, and `.github/workflows/release.yml` owns later releases. The service has no Render build and no pre-deploy command.
+`render_web_service.production_api` keeps the imported service `srv-d6tc2isr85hc739bf75g`, named `orbit-api`. It keeps the `starter` plan, the `ohio` region, the domain `api.useorbit.org`, `/health`, and a shutdown delay of 300 seconds. It pulls the public image `ghcr.io/<GHCR_OWNER>/orbit-api`. `production_api_digest` seeds the image, and `.github/workflows/release.yml` owns later releases. The service has no Render build and no pre-deploy command.
 
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
@@ -87,7 +87,7 @@ Create each SecureString in SSM Parameter Store in `us-east-2` before the plan. 
 | `StagingEval__AccountIds` | Both API environments |
 | `AI__EvalApiKey` (optional) | Both API environments |
 | `REVIEW_ACCOUNT_CODE`, `REVIEW_ACCOUNT_EMAIL` | Production API only |
-| `TEST_ACCOUNTS` | Staging API only |
+| `TEST_ACCOUNTS` | Staging API only. Comma-separated `email:code` entries. An entry `email:code:pro` gives the account lifetime Pro at sign-in. |
 | `Stripe__ProProductId` and the four `Stripe__*PriceId*` keys (String parameters) | Staging API only |
 | `SENTRY_DSN` | Each web service |
 
@@ -105,7 +105,7 @@ The manual Release workflow of `orbit-ui-mobile` deploys the web images. Terrafo
 
 With Render provider v1.9.1, a refreshed digest image path also fills a computed image tag. On a web service update, the provider builds an image reference from the planned tag and ignores the digest. Run `terraform -chdir=infra show -json local.tfplan | node infra/check-web-plan.mjs` on the saved plan before each local apply. The guard blocks an update, a replacement, or a deletion of a web service, and it names the changed attributes. For a deliberate change, apply the reviewed plan as an exception. Then redeploy the approved digest through `orbit-ui-mobile` and verify the live `imagePath`.
 
-After each apply, read the live `imagePath` of each web service with `GET https://api.render.com/v1/services/<service-id>`. It must equal `ghcr.io/thomasluizon/orbit-web@sha256:<approved digest>`. Do not use the Terraform digest variables as the expected value. If an image differs, stop the applies and redeploy the approved digest.
+After each apply, read the live `imagePath` of each web service with `GET https://api.render.com/v1/services/<service-id>`. It must equal `ghcr.io/<GHCR_OWNER>/orbit-web@sha256:<approved digest>`. Do not use the Terraform digest variables as the expected value. If an image differs, stop the applies and redeploy the approved digest.
 
 Render provider v1.9.1 requests a deploy after each service update. Set `RENDER_SKIP_DEPLOY_AFTER_SERVICE_UPDATE=true` for each targeted apply that updates a service ([provider source](https://github.com/render-oss/terraform-provider-render/blob/v1.9.1/internal/provider/provider.go#L249)). Cancel a deploy that starts, unless it is an intended release of the same commit.
 
@@ -147,7 +147,7 @@ gh workflow run guards.yml --ref main --repo thomasluizon/orbit-api
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.
 
-The staging smoke signs in with a dedicated account, reads the habit count, creates a throwaway task, and deletes it. The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
+The staging smoke signs in with a dedicated account, reads `/api/config` and the habit count, creates a throwaway task, and deletes it. The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
 
 Set the GitHub secrets `SMOKE_TEST_EMAIL`, `SMOKE_TEST_CODE`, and `SMOKE_BOT_BYPASS` in the environments `staging` and `production`. The staging account and its six-digit code also live in `/orbit/staging/api/TEST_ACCOUNTS`. After a staging reseed, provision the staging account again if it is absent.
 
@@ -192,14 +192,14 @@ An exception for one migration names the rule, the measured row count, the expec
 
 ## Production plan monitor
 
-The production infrastructure plan workflow runs daily and on manual dispatch from `main`. Its environment `render-operations` assumes the role `orbit-production-plan`. It refreshes only the guarded services and the API environment group, with their dependency graph, and never applies. It publishes no plan and no state.
+The production infrastructure plan workflow runs daily and on manual dispatch from `main`. Its environment `render-operations` assumes the role `orbit-production-plan`. It refreshes only the guarded services, the API environment group and the Turnstile widget, with their dependency graph, and never applies. It publishes no plan and no state.
 
-The job fails on a guarded change or drift, on a different sender, and on a shutdown delay other than 300 seconds. A configuration change needs a reviewed targeted apply first. Each release deploys a digest outside Terraform, so it causes refresh drift on `runtime_source.image.digest` and `runtime_source.image.tag`. The production checker accepts a web service drift only on those two attributes.
+The job fails on a guarded change or drift, including a drift of the widget `mode`, on a different sender, and on a shutdown delay other than 300 seconds. A configuration change needs a reviewed targeted apply first. Each release deploys a digest outside Terraform, so it causes refresh drift on `runtime_source.image.digest` and `runtime_source.image.tag`. The production checker accepts a web service drift only on those two attributes.
 
 Apply `aws_iam_role.production_plan` and `aws_iam_role_policy.production_plan` with targets before the workflow can assume the role. The role does not grant `s3:ListTagsForResource`, so CloudTrail records an expected `AccessDenied` for each bucket. The provider then uses `s3:GetBucketTagging`.
 
-The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (Account Turnstile Read), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, with the four digest variables and the non-empty `production_postgres_ip_allow_list`. A pull request runs mock-provider Terraform tests and never receives these credentials.
+The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (Account Turnstile Read, Account Workers Scripts Read, Zone DNS Read and Zone Workers Routes Read), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, with the four digest variables and the non-empty `production_postgres_ip_allow_list`. A pull request runs mock-provider Terraform tests and never receives these credentials.
 
 ## Landing content security policy
 
-Both static sites send a Terraform CSP header that enforces the policy by default. The variable `staging_landing_csp_report_only` in `infra/landing-csp.tf` switches the staging site to the report-only header. `infra/landing-csp.tf` hashes the inline font styles, the exact style attributes, and the inline structured-data scripts. `infra/fixtures/landing-inline-blocks.json` holds the bytes that the hashes come from. Compute the hashes again when the inline bytes change. Never add `unsafe-inline`.
+Both static sites send a Terraform CSP header that enforces the policy by default. The variable `staging_landing_csp_report_only` in `infra/landing-csp.tf` switches the staging site to the report-only header. `infra/landing-csp.tf` hashes the inline font styles and the exact style attributes. A data block such as `application/ld+json` needs no hash. `infra/fixtures/landing-inline-blocks.json` holds the bytes that the hashes come from. Compute the hashes again when the inline bytes change. Never add `unsafe-inline`.

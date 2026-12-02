@@ -246,7 +246,7 @@ public partial class LogHabitCommandHandler(
     }
 
     /// <summary>The rows a log persists, carried out of the lock so the derived work below can run outside it.</summary>
-    internal sealed record PersistedLog(Guid LogId, bool IsFirstCompletionToday, LinkedGoalSyncResult GoalSync, int PreviousStreak, IReadOnlyList<Guid>? DerivedParentHabitIds = null);
+    internal sealed record PersistedLog(Guid LogId, bool IsFirstCompletionToday, LinkedGoalSyncResult GoalSync, int PreviousStreak);
 
     private async Task<Result<LogHabitResponse>> HandleLogAsync(
         Habit habit, LogHabitCommand request, DateOnly targetDate, DateOnly today, int weekStartDay,
@@ -287,8 +287,6 @@ public partial class LogHabitCommandHandler(
         var goalSync = persisted.Value.GoalSync;
         var streakState = await services.UserStreakService.RecalculateAsync(request.UserId, cancellationToken: cancellationToken);
         var gamificationResult = await ProcessGamificationSafeAsync(request.UserId, request.HabitId, cancellationToken);
-        foreach (var parentHabitId in persisted.Value.DerivedParentHabitIds ?? [])
-            await ProcessGamificationSafeAsync(request.UserId, parentHabitId, cancellationToken);
         await ProcessOnboardingChecklistSafeAsync(request.UserId, OnboardingChecklistSignal.HabitLogged, cancellationToken);
 
         if (gamificationResult is null)
@@ -353,12 +351,6 @@ public partial class LogHabitCommandHandler(
             }
             await HabitReminderInbox.MarkReadAsync(repos.Notifications, request.UserId, habit.Id,
                 targetDate, cancellationToken);
-            var parentLogs = await BadHabitParentSlipService.LogAsync(
-                habit, targetDate, today, weekStartDay, repos.HabitRepository, cancellationToken);
-            if (parentLogs.IsFailure)
-                return parentLogs.PropagateError<PersistedLog>();
-            foreach (var derivedLog in parentLogs.Value)
-                await repos.HabitLogRepository.AddAsync(derivedLog, cancellationToken);
 
             var updates = await services.GoalCompletionService.SyncDerivedGoalsAsync(
                 request.UserId,
@@ -366,7 +358,7 @@ public partial class LogHabitCommandHandler(
                 today,
                 cancellationToken: cancellationToken);
             return Result.Success(new PersistedLog(
-                logEntity.Id, isFirstCompletionToday, ToLinkedGoalSyncResult(updates), previousStreak?.CurrentStreak ?? 0, parentLogs.Value.Select(log => log.HabitId).ToList()));
+                logEntity.Id, isFirstCompletionToday, ToLinkedGoalSyncResult(updates), previousStreak?.CurrentStreak ?? 0));
         }, async ct =>
         {
             unitOfWork.ResetTracking();

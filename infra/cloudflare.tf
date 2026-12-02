@@ -54,6 +54,11 @@ locals {
       type    = "TXT"
       content = "google-site-verification=4iacJ0j3y289KCVOwfHpXbgmteF2Zj5OVtCFMA8pTVE"
     }
+    github_org_verification_txt = {
+      name    = "_gh-orbit-habits-o.useorbit.org"
+      type    = "TXT"
+      content = "7f385c07bd"
+    }
     google_dkim_txt = {
       name = "google._domainkey.useorbit.org"
       type = "TXT"
@@ -72,6 +77,7 @@ locals {
     app_staging = {
       name    = "app-staging.useorbit.org"
       content = split("/", render_web_service.staging_web.url)[2]
+      proxied = true
     }
     staging = {
       name    = "staging.useorbit.org"
@@ -105,7 +111,7 @@ resource "cloudflare_dns_record" "staging" {
   type    = "CNAME"
   content = each.value.content
   ttl     = 1
-  proxied = false
+  proxied = try(each.value.proxied, false)
 }
 
 resource "cloudflare_turnstile_widget" "orbit" {

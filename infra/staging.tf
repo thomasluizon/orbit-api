@@ -13,7 +13,7 @@ resource "render_web_service" "staging_api" {
 
   runtime_source = {
     image = {
-      image_url = "ghcr.io/thomasluizon/orbit-api"
+      image_url = "ghcr.io/${var.ghcr_owner}/orbit-api"
       digest    = var.staging_api_digest
     }
   }
@@ -77,7 +77,7 @@ resource "render_web_service" "staging_web" {
 
   runtime_source = {
     image = {
-      image_url = "ghcr.io/thomasluizon/orbit-web"
+      image_url = "ghcr.io/${var.ghcr_owner}/orbit-web"
       digest    = var.staging_web_digest
     }
   }

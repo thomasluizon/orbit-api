@@ -42,10 +42,6 @@ public partial class OAuthController(
     private static readonly string[] SupportedTokenEndpointAuthMethods = ["none"];
     private static readonly string[] SupportedBearerMethods = ["header"];
 
-    private readonly HashSet<string> _allowedRedirectUris = configuration.GetSection("OAuth:AllowedRedirectUris")
-        .Get<string[]>()?.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal)
-        { "https://claude.ai/api/mcp/auth_callback" };
-
 #pragma warning disable S6932 // GetMetadata reads X-Forwarded-Proto and Request.Host to publish the external authorization-server URLs behind the proxy. https://github.com/thomasluizon/orbit-tickets/issues/230
     [HttpGet("/.well-known/oauth-authorization-server")]
     public IActionResult GetMetadata()
@@ -81,8 +77,8 @@ public partial class OAuthController(
         var clientName = name.GetString();
         if (string.IsNullOrWhiteSpace(clientName) || clientName.Length > OAuthClient.MaxNameLength || requestedUris.Length is 0 or > 50)
             return BadRequest(new { error = "invalid_client_metadata" });
-        if (requestedUris.Any(uri => !IsRedirectUriAllowed(uri)))
-            return BadRequest(new { error = InvalidRedirectUriError, error_description = "One or more redirect_uris are not in the allowlist." });
+        if (requestedUris.Any(uri => !OAuthRedirectUri.IsValid(uri)))
+            return BadRequest(new { error = InvalidRedirectUriError, error_description = "One or more redirect_uris are not an https, loopback or private-use scheme URI." });
         var client = await mediator.Send(new RegisterOAuthClientCommand(clientName, requestedUris), ct);
         return StatusCode(201, new
         {
@@ -156,7 +152,7 @@ public partial class OAuthController(
             return BadRequest(new { error = "invalid_scope" });
         var client = await ValidateClientAsync(request.ClientId, request.RedirectUri, ct);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
         BindBrowser(request.State);
         var language = ResolveLanguage();
         var errorMessage = request.GoogleError switch
@@ -268,7 +264,7 @@ public partial class OAuthController(
     {
         var client = await ValidateClientAsync(client_id, redirect_uri, HttpContext.RequestAborted);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
         if (string.IsNullOrEmpty(state)
             || string.IsNullOrEmpty(code_challenge)
             || code_challenge_method != "S256")
@@ -309,12 +305,12 @@ public partial class OAuthController(
         if (pending is null)
             return InvalidGoogleState();
 
-        if (!IsRedirectUriAllowed(pending.RedirectUri))
+        if (!OAuthRedirectUri.IsValid(pending.RedirectUri))
             return InvalidGoogleState();
 
         var client = await ValidateClientAsync(pending.ClientId, pending.RedirectUri, ct);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
 
         if (!IsBrowserBound(pending.ClientState, pending.BrowserBindingHash))
             return BadRequest(new { error = MissingStateError });
@@ -402,7 +398,7 @@ public partial class OAuthController(
         if (grant_type != "authorization_code")
             return BadRequest(new { error = "unsupported_grant_type" });
 
-        if (redirect_uri is null || !IsRedirectUriAllowed(redirect_uri))
+        if (redirect_uri is null || !OAuthRedirectUri.IsValid(redirect_uri))
             return BadRequest(new { error = InvalidRedirectUriError });
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(code_verifier))
             return BadRequest(new { error = "invalid_grant" });
@@ -421,7 +417,8 @@ public partial class OAuthController(
             {
                 await unitOfWork.AcquireAdvisoryLockAsync($"oauth-keys:{entry.UserId}", token);
                 var existingKeys = await apiKeyRepository.FindTrackedAsync(
-                    k => k.UserId == entry.UserId && k.Name == "Claude.ai", token);
+                    k => k.UserId == entry.UserId && k.Name == "Claude.ai"
+                        && (k.OAuthClientId == null || k.OAuthClientId == entry.ClientId), token);
                 foreach (var existing in existingKeys)
                     existing.Revoke();
 
@@ -492,43 +489,44 @@ public partial class OAuthController(
     [HttpPost("/oauth/consent")]
     [DistributedRateLimit("auth")]
     [Consumes("application/x-www-form-urlencoded")]
-    public IActionResult GrantConsent([FromForm] string ticket, [FromForm] string access)
+    public async Task<IActionResult> GrantConsent([FromForm] string ticket, [FromForm] string access, CancellationToken ct = default)
     {
         if (access is not ("read_only" or "requested"))
             return BadRequest(new { error = "invalid_request" });
-        var pending = authStore.ReadPendingConsent(ticket);
-        if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
-            return BadRequest(new { error = MissingStateError });
-        var consent = authStore.ConsumePendingConsent(ticket);
-        if (consent is null || !IsRedirectUriAllowed(consent.Entry.RedirectUri))
-            return InvalidGoogleState();
-        if (consent.IsConsumed)
-            return CompletedConsent(consent.Entry.Language);
-        var entry = consent.Entry;
-        var readOnly = access == "read_only";
-        var scopes = entry.Scopes ?? AgentScopes.ClaudeDefaultScopes;
-        if (readOnly)
-            scopes = scopes.Where(scope => scope.StartsWith("read_", StringComparison.Ordinal) || scope == AgentScopes.CatalogRead).ToArray();
-        var code = authStore.CreateCode(entry.UserId, entry.CodeChallenge, entry.RedirectUri,
-            entry.ClientId, entry.Nonce, scopes, readOnly);
-        return RedirectConsent(entry, "code", code);
+        return await CompleteConsentAsync(ticket, entry =>
+        {
+            var readOnly = access == "read_only";
+            var scopes = entry.Scopes ?? AgentScopes.ClaudeDefaultScopes;
+            if (readOnly)
+                scopes = scopes.Where(scope => scope.StartsWith("read_", StringComparison.Ordinal) || scope == AgentScopes.CatalogRead).ToArray();
+            var code = authStore.CreateCode(entry.UserId, entry.CodeChallenge, entry.RedirectUri,
+                entry.ClientId, entry.Nonce, scopes, readOnly);
+            return RedirectConsent(entry, "code", code);
+        }, ct);
     }
 
     [HttpPost("/oauth/consent/cancel")]
     [DistributedRateLimit("auth")]
     [Consumes("application/x-www-form-urlencoded")]
-    public IActionResult CancelConsent([FromForm] string ticket)
+    public async Task<IActionResult> CancelConsent([FromForm] string ticket, CancellationToken ct = default) =>
+        await CompleteConsentAsync(ticket, entry =>
+        {
+            LogOAuthConsentDenied(logger, entry.ClientId);
+            return RedirectConsent(entry, "error", "access_denied");
+        }, ct);
+
+    internal async Task<IActionResult> CompleteConsentAsync(string ticket, Func<ConsentEntry, IActionResult> complete, CancellationToken ct)
     {
         var pending = authStore.ReadPendingConsent(ticket);
         if (pending is null || !IsBrowserBound(pending.Entry.State, pending.Entry.BrowserBindingHash) || string.IsNullOrWhiteSpace(pending.Entry.ClientName))
             return BadRequest(new { error = MissingStateError });
-        var consent = authStore.ConsumePendingConsent(ticket);
-        if (consent is null || !IsRedirectUriAllowed(consent.Entry.RedirectUri))
+        var client = await ValidateClientAsync(pending.Entry.ClientId, pending.Entry.RedirectUri, ct);
+        if (client.Error is not null)
             return InvalidGoogleState();
-        if (consent.IsConsumed)
-            return CompletedConsent(consent.Entry.Language);
-        LogOAuthConsentDenied(logger, consent.Entry.ClientId);
-        return RedirectConsent(consent.Entry, "error", "access_denied");
+        var consent = authStore.ConsumePendingConsent(ticket);
+        if (consent is null || !OAuthRedirectUri.IsValid(consent.Entry.RedirectUri))
+            return InvalidGoogleState();
+        return consent.IsConsumed ? CompletedConsent(consent.Entry.Language) : complete(consent.Entry);
     }
 
     private RedirectResult RedirectConsent(ConsentEntry entry, string key, string value) =>
@@ -642,14 +640,6 @@ public partial class OAuthController(
         var requested = string.IsNullOrWhiteSpace(scope) ? AgentScopes.ClaudeDefaultScopes
             : scope.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.Ordinal).ToArray();
         return requested.All(item => AgentScopes.ClaudeDefaultScopes.Contains(item, StringComparer.Ordinal)) ? requested : null;
-    }
-
-    private bool IsRedirectUriAllowed(string redirectUri)
-    {
-        return Uri.TryCreate(redirectUri, UriKind.Absolute, out var redirectParsed)
-            && redirectParsed.Scheme is "https"
-            && _allowedRedirectUris.Contains(redirectUri)
-            && redirectParsed.Query.Length == 0 && redirectParsed.Fragment.Length == 0 && redirectParsed.UserInfo.Length == 0;
     }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Failed to create OAuth API key for user {UserId}: {Error}")]
