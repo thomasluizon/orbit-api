@@ -23,7 +23,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>
     /// The ask arguments of a recorded card. Run 1 has no stream left, so its card follows the ticket comment: a
-    /// single-select choice with 4 record options and a compound question. Runs 3 to 5 copy the streams.
+    /// single-select choice with 4 record options and a compound question. Run 2 follows the comment of
+    /// thomasluizon/orbit-tickets#2127: a single-select question with 6 record options. Runs 3 to 5 copy the streams.
     /// </summary>
     private static object RecordedCard(int run, Habit[] children, bool portuguese) => run switch
     {
@@ -35,6 +36,22 @@ public partial class ProcessUserChatCommandHandlerTests
             allowFreeText = false,
             question = portuguese ? "Quais dois excluir e quais quatro renomear?" : "Which two to delete and which four to rename?",
             options = children[..4].Select((child, index) => new { id = child.Id.ToString(), label = $"{index + 1}º" }).ToArray()
+        },
+        2 => new
+        {
+            missing_input = "record_selection",
+            form = "question",
+            questions = new[]
+            {
+                new
+                {
+                    id = "deletar",
+                    type = "singleChoice",
+                    allowFreeText = false,
+                    prompt = portuguese ? "Quais dois Water - 710ml você quer excluir?" : "Which two Water - 710ml do you want to delete?",
+                    options = children.Select((child, index) => new { id = child.Id.ToString(), label = $"{index + 1}º" }).ToArray()
+                }
+            }
         },
         3 => new
         {

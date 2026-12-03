@@ -94,6 +94,88 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
+    [InlineData(1, "en")]
+    [InlineData(2, "en")]
+    [InlineData(3, "en")]
+    [InlineData(4, "en")]
+    [InlineData(5, "en")]
+    [InlineData(1, "pt-BR")]
+    [InlineData(2, "pt-BR")]
+    [InlineData(3, "pt-BR")]
+    [InlineData(4, "pt-BR")]
+    [InlineData(5, "pt-BR")]
+    public async Task ChangePlan_StagingCardShowsAsTheModelWroteItWithNoServerQuestion(int captureRun, string language)
+    {
+        EnableChangePlan();
+        var run = await RunSelectionCardAsync(language, ["habitList", "choice", "question"],
+            children => RecordedCard(captureRun, children, language == "pt-BR"));
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
+        var issued = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
+        var recorded = JsonSerializer.SerializeToElement(RecordedCard(captureRun, run.Children, language == "pt-BR"));
+        var form = recorded.GetProperty("form").GetString()!;
+        var card = form == AiBlockKinds.Question ? recorded.GetProperty("questions")[0] : recorded;
+        var question = issued.Questions?.Single();
+        issued.Form.Should().Be(form);
+        (question?.Prompt ?? issued.Title).Should().Be(card.GetProperty(question is null ? "question" : "prompt").GetString());
+        (question?.Options?.Select(option => option.Id) ?? issued.Options.Select(option => option.Id)).Should().Equal(
+            card.GetProperty("options").EnumerateArray().Select(option => option.GetProperty("id").GetString()));
+        (question?.Type == "multipleChoice" || issued.MultiSelect).Should().Be(
+            recorded.TryGetProperty("multiSelect", out var multi) && multi.GetBoolean());
+        run.ToolResults.SelectMany(round => round).Where(result => result.Name == "ask").Should().OnlyContain(result => result.Success);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangePlan_Run4AnswerTurnKeepsTheCorrectionAndReachesOnePreviewWithBothActions(string language)
+    {
+        var run = await RunDeniedAnswerTurnAsync(language, children => [Calls(CorrectedRename(children)), Text(language)],
+            arrange: _ => EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording));
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults, correction: true);
+        var items = run.Result.Value.PendingOperations.Should().NotBeNullOrEmpty().And.Subject
+            .SelectMany(operation => operation.Items!).ToArray();
+        items.Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id));
+        items.Where(item => item.Fields.Any(field => field.Field == "title")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[..4].Select(child => child.Id));
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangePlan_Run4FailedCorrectionLeavesNoPreviewAndSaysSo(string language)
+    {
+        var run = await RunDeniedAnswerTurnAsync(language, _ => [Text(language), Text(language)],
+            arrange: _ => EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording));
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
+        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+    }
+
+    /// <summary>
+    /// The run-5 capture of #2127: the model read the records for a selection, and the reply held only a list card.
+    /// On the flag the read holds the records and no rule, and the next round's split reaches both writes.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangePlan_Run5SelectionReadLeadsToBothWrites(string language)
+    {
+        var run = await RunShortRequestAsync(language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt, language,
+            children => [DeleteCall(children[4..]), RenameCall(children[..4])], changePlan: true,
+            lookup: """{"search":"Water 710ml","for_selection":true,"orbit_read_complete":false}""");
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
+        run.Held.Select(request => request.OperationId).Should().BeEquivalentTo(["bulk_delete_habits", "bulk_update_habits"]);
+    }
+
+    [Theory]
     [InlineData("pt-BR", "Deixe eu escolher quais dos meus hábitos concluir, sem agir ainda.", true)]
     [InlineData("en", "Let me pick which of my habits to complete, without acting yet.", true)]
     [InlineData("pt-BR", "Deixe eu escolher quais dos meus hábitos concluir, sem agir ainda.", false)]

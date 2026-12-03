@@ -15,9 +15,9 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// <summary>The provider request and the message routes of each path of a turn (thomasluizon/orbit-tickets#2159).</summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
-    private void EnableChangePlan() => _featureFlagService
+    private void EnableChangePlan(params string[] others) => _featureFlagService
         .GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-        .Returns([FeatureFlagKeys.AiChangePlan]);
+        .Returns([FeatureFlagKeys.AiChangePlan, .. others]);
 
     /// <summary>Two habits share a title, so the old path appends the habit target instruction.</summary>
     private async Task<AiToolRequest> CaptureTurnRequestAsync(bool changePlan = false, string message = "Show my habits")

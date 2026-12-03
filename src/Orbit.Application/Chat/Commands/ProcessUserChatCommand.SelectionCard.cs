@@ -41,7 +41,7 @@ public partial class ProcessUserChatCommandHandler
         ProcessUserChatCommand request, ToolExecutionAccumulator results, string? language)
     {
         var keep = new SelectionCardVerdict(definition, null);
-        if (!IsRecordSelectionAsk(args) || definition.DraftClarification is not null
+        if (!results.Policy.CompletesRecordCards || !IsRecordSelectionAsk(args) || definition.DraftClarification is not null
             || RecordCardOf(definition) is not { } card)
             return keep;
         var named = card.OptionTargets.SelectMany(targets => targets).ToHashSet(StringComparer.OrdinalIgnoreCase);
