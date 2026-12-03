@@ -184,11 +184,14 @@ public partial class ProcessUserChatCommandHandler
             : tool.Description;
 
     private static object ChatToolSchema(Orbit.Application.Chat.Tools.IAiTool tool, AgentClientContext? client, bool composition,
-        bool hasAccountRead = false, IReadOnlyList<HabitSetupDraft>? drafts = null)
-    {
-        var schema = tool is AskTool ask
+        bool hasAccountRead = false, IReadOnlyList<HabitSetupDraft>? drafts = null) =>
+        DecorateChatToolSchema(tool, tool is AskTool ask
             ? hasAccountRead || drafts is { Count: > 0 } ? ask.GetParameterSchema(hasAccountRead, drafts) : ask.GetCacheableParameterSchema()
-            : tool.GetParameterSchema();
+            : tool.GetParameterSchema(), client, composition);
+
+    private static object DecorateChatToolSchema(Orbit.Application.Chat.Tools.IAiTool tool, object schema,
+        AgentClientContext? client, bool composition)
+    {
         if (ProactiveProposal.Enabled(client) && ProactiveProposal.Supports(tool.Name))
             schema = ProactiveProposal.Schema(schema);
         if (tool.Name == "revise_pending_changes")

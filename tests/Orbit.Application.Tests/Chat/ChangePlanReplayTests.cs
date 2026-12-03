@@ -3,9 +3,14 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Models;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
+using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -246,5 +251,172 @@ public partial class ProcessUserChatCommandHandlerTests
         stripped.GetProperty("totalCount").GetInt32().Should().Be(400);
         stripped.GetProperty("templates").GetArrayLength().Should().Be(payload.Templates.Count);
         plan.ForModel("plain data").Should().Be("plain data");
+    }
+
+    [Theory]
+    [InlineData("Delete all my Water - 710ml habits.", "en")]
+    [InlineData("Apaga todos os meus hábitos Water - 710ml.", "pt-BR")]
+    public async Task ChangePlan_FailedAskIsATypedErrorAndTheWriteStillRuns(string message, string language)
+    {
+        var ask = new AiToolCall("ask", "ask", ParseArguments(
+            """{"missing_input":"record_selection","form":"choice","question":"Which?","options":[{"id":"a","label":"First"},{"id":"b","label":"Second"}]}"""));
+        var run = await RunShortRequestAsync(message, language, children => [DeleteCall(children[..1])],
+            firstRound: [ask], parts: false, changePlan: true);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        var failed = run.ToolResults[0].Should().ContainSingle(result => result.Id == "ask").Subject;
+        failed.Success.Should().BeFalse();
+        failed.Error.Should().Be("ask_unavailable");
+        JsonSerializer.Serialize(failed.Payload).Should().Be("""{"error":"ask_unavailable"}""");
+        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_delete_habits");
+    }
+
+    private sealed record AboutAskRun(Result<ChatResponse> Result, Habit[] Children, Habit Stranger, List<IssuedAiBlock> Issued,
+        List<IReadOnlyList<AiToolCallResult>> ToolResults);
+
+    private async Task<AboutAskRun> RunAboutAskAsync(int count, string language, string[] partKinds,
+        Func<Habit[], Habit, IEnumerable<object>> about, bool several = false)
+    {
+        EnableChangePlan();
+        var user = User.Create("Reader", "reader@example.test").Value;
+        user.SetLanguage(language);
+        SetupUserAndPayGate(user);
+        var parent = CreateHabit("Water");
+        var children = Enumerable.Range(0, count).Select(_ => CreateHabit("Water - 710ml")).ToArray();
+        for (var index = 0; index < children.Length; index++)
+        {
+            children[index].SetParentHabitId(parent.Id);
+            children[index].SetPosition(children.Length - index);
+        }
+        var stranger = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, Guid.NewGuid(), "Private stranger habit", null, null, DueDate: Today)).Value;
+        SetupSelectionHabits([parent, .. children, stranger]);
+        var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
+        var handler = CreateHandler(query, RealAskTool());
+        HoldSelectionReplayWrites(query);
+        var issued = new List<IssuedAiBlock>();
+        _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var question = language == "en" ? "Which Water - 710ml do you mean?" : "Qual Water - 710ml você quer?";
+        var ids = about(children, stranger).Select(item => item is Habit habit ? habit.Id.ToString() : item.ToString());
+        var input = new { form = "choice", missing_input = "record_selection", question, about = ids, several, allowFreeText = false };
+        SetupAiResponse(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [new("ask", "ask", JsonSerializer.SerializeToElement(new { input }))] });
+        var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
+        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
+                Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
+                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = language == "en" ? "Tell me which one." : "Diga qual." }));
+        var message = language == "en" ? "Rename my Water - 710ml habit to Water - 1L" : "Renomeia meu hábito Water - 710ml para Water - 1L";
+        var result = await handler.Handle(new(UserId, message, ClientContext: new(SupportsParts: true, PartKinds: partKinds, Locale: language)), default);
+        return new AboutAskRun(result, children, stranger, issued, toolResults);
+    }
+
+    private static IEnumerable<Habit> Shuffled(Habit[] children) =>
+        children.Where((_, index) => index % 2 == 1).Concat(children.Where((_, index) => index % 2 == 0));
+
+    [Theory]
+    [InlineData(2, "en", false)]
+    [InlineData(4, "en", true)]
+    [InlineData(6, "en", false)]
+    [InlineData(10, "en", true)]
+    [InlineData(2, "pt-BR", false)]
+    [InlineData(4, "pt-BR", true)]
+    [InlineData(6, "pt-BR", false)]
+    [InlineData(10, "pt-BR", true)]
+    public async Task ChangePlan_AskAboutRecordsBuildsOneOptionForEachRecordInTheAppListOrder(int count, string language, bool several)
+    {
+        var run = await RunAboutAskAsync(count, language, ["choice", "question"], (children, _) => Shuffled(children), several);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        var definition = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
+        var appOrder = run.Children.Reverse().ToArray();
+        string Place(int index) => language == "en" ? $"{index + 1} of {count}" : $"{index + 1}º de {count}";
+        if (count <= 4)
+        {
+            definition.Form.Should().Be(AiBlockKinds.Choice);
+            definition.Options.Select(option => option.Id).Should().Equal(appOrder.Select(child => child.Id.ToString()));
+            definition.Options.Select(option => option.Label).Should().AllBe("Water - 710ml");
+            definition.Options.Select(option => option.Description).Should().Equal(appOrder.Select((_, index) => $"Water, {Place(index)}"));
+            definition.MultiSelect.Should().Be(several);
+        }
+        else
+        {
+            definition.Form.Should().Be(AiBlockKinds.Question);
+            var question = definition.Questions.Should().ContainSingle().Subject;
+            question.Type.Should().Be(several ? "multipleChoice" : "singleChoice");
+            question.Options!.Select(option => option.Id).Should().Equal(appOrder.Select(child => child.Id.ToString()));
+            question.Options!.Select(option => option.Label).Should().Equal(appOrder.Select((_, index) => $"Water - 710ml (Water, {Place(index)})"));
+        }
+        run.Result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle();
+        run.ToolResults.Should().BeEmpty("a valid ask ends the reply");
+    }
+
+    [Theory]
+    [InlineData(11, new[] { "choice", "question" }, 10, "en")]
+    [InlineData(11, new[] { "choice", "question" }, 10, "pt-BR")]
+    [InlineData(5, new[] { "choice" }, 4, "en")]
+    [InlineData(5, new[] { "choice" }, 4, "pt-BR")]
+    public async Task ChangePlan_AskAboutTooManyRecordsReturnsTooManyCandidates(int count, string[] partKinds, int limit, string language)
+    {
+        var run = await RunAboutAskAsync(count, language, partKinds, (children, _) => children);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Issued.Should().BeEmpty();
+        var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Subject;
+        failed.Success.Should().BeFalse();
+        failed.Error.Should().Be("too_many_candidates");
+        JsonSerializer.Serialize(failed.Payload).Should().Be($$"""{"error":"too_many_candidates","count":{{count}},"limit":{{limit}}}""");
+    }
+
+    [Theory]
+    [InlineData("en", true)]
+    [InlineData("pt-BR", true)]
+    [InlineData("en", false)]
+    [InlineData("pt-BR", false)]
+    public async Task ChangePlan_AskAboutARecordOfAnotherPersonReturnsATypedErrorWithNoDataOfThatPerson(string language,
+        bool strangerRecord)
+    {
+        var run = await RunAboutAskAsync(3, language, ["choice", "question"],
+            (children, stranger) => [children[0], children[1], strangerRecord ? stranger : Guid.NewGuid()]);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Issued.Should().BeEmpty();
+        var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Subject;
+        failed.Error.Should().Be("unknown_record");
+        JsonSerializer.Serialize(failed.Payload).Should().Be("""{"error":"unknown_record","count":1}""");
+        JsonSerializer.Serialize(failed).Should().NotContain("Private stranger habit")
+            .And.NotContain(run.Stranger.Id.ToString());
+    }
+
+    [Theory]
+    [InlineData(true, "en")]
+    [InlineData(false, "en")]
+    [InlineData(true, "pt-BR")]
+    [InlineData(false, "pt-BR")]
+    public async Task AskAsTheFirstCallWithNoRead_ShowsACardOnlyOnTheFlag(bool changePlan, string language)
+    {
+        EnableComposition();
+        if (changePlan)
+            EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording);
+        var user = User.Create("Reader", "reader@example.test").Value;
+        user.SetLanguage(language);
+        SetupUserAndPayGate(user);
+        var handler = CreateHandler(RealAskTool());
+        const string choice = """{"input":{"missing_input":"preference","form":"choice","question":"When?","options":[{"id":"a","label":"Morning"},{"id":"b","label":"Evening"}]}}""";
+        SetupAiResponse(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [new("ask", "ask", ParseArguments(choice))] });
+        var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
+        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
+                Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
+                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = language == "en" ? "When do you prefer?" : "Quando você prefere?" }));
+
+        var result = await handler.Handle(new(UserId, language == "en" ? "Help me plan a walk" : "Me ajuda a planejar uma caminhada",
+            ClientContext: new(SupportsParts: true, PartKinds: ["choice"], Locale: language)), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.Parts!.OfType<ChatBlockPart>().Select(part => part.Kind).Should().Equal(changePlan ? ["choice"] : []);
+        if (changePlan)
+            toolResults.Should().BeEmpty();
+        else
+            toolResults.Should().ContainSingle().Which.Should().ContainSingle().Which.Error.Should().StartWith(AskTool.AccountReadInstruction);
     }
 }

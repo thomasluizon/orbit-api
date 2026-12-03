@@ -79,6 +79,7 @@ public sealed class StrictChatToolSchemaTests(ITestOutputHelper output)
         if (tool is not AskTool ask) yield break;
         yield return ("post-read", ask.GetParameterSchema(true));
         yield return ("draft-revision", ask.GetParameterSchema(false, [new HabitSetupDraft("draft", "Activity", "frequency_unit", Guid.NewGuid())]));
+        yield return ("change-plan", ask.GetChangePlanParameterSchema());
     }
 
     private static int ObjectDepth(JsonElement schema) => ObjectDepth(schema, schema, []);
