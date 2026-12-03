@@ -70,6 +70,9 @@ public partial class ProcessUserChatCommandHandler
 
         public abstract bool RefreshesAskSchema { get; }
 
+        /// <summary>Whether the server rewrites or refuses a record card that it holds to be short of the answer.</summary>
+        public abstract bool CompletesRecordCards { get; }
+
         public abstract Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct);
 
@@ -188,6 +191,8 @@ public partial class ProcessUserChatCommandHandler
 
         public override bool RefreshesAskSchema => true;
 
+        public override bool CompletesRecordCards => true;
+
         public override Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
             handler.ExecuteLegacyAskAsync(call, request, results, ct);
@@ -226,7 +231,8 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The path of the <c>ai_change_plan</c> flag. No server route, intent read or selection guard decides for the model,
-    /// and a tool result holds data or a typed error. The tool declarations and <c>ask</c> are those of <see cref="LegacyTurnPolicy"/>.
+    /// a tool result holds data or a typed error, and no record card is completed or refused. The tool declarations and the
+    /// other <c>ask</c> checks are those of <see cref="LegacyTurnPolicy"/>.
     /// </summary>
     private sealed class ChangePlanTurnPolicy : LegacyTurnPolicy
     {
@@ -279,6 +285,8 @@ public partial class ProcessUserChatCommandHandler
             Task.FromResult(false);
 
         public override bool YieldsAskToOfferDefault(ProcessUserChatCommand request, ChatContext context) => false;
+
+        public override bool CompletesRecordCards => false;
 
         public override string HabitTargetContext(string accountContext, ChatContext context) => accountContext;
 
