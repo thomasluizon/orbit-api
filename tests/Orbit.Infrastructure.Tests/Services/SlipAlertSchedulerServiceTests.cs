@@ -40,16 +40,20 @@ public class SlipAlertSchedulerServiceTests
         for (var i = 0; i < 20; i++)
             SeedInWindowSlipHabit(db, $"Person {i}", $"person{i}@example.com", $"Habit {i}");
         await db.SaveChangesAsync();
+        var started = 0;
+        var fourStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = fourStarted.Task.WaitAsync(TimeSpan.FromSeconds(60));
         messages.GenerateMessageAsync(Arg.Any<string>(), Arg.Any<DayOfWeek>(), Arg.Any<int?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(async call =>
+            .Returns(async _ =>
             {
-                await Task.Delay(1000, call.Arg<CancellationToken>());
+                if (Interlocked.Increment(ref started) == 4)
+                    fourStarted.TrySetResult();
+                await gate;
                 return Result.Success((Title: "Title", Body: "Body"));
             });
         var service = CreateService(db, push, messages, intervalMinutes: 1440);
-        var timer = System.Diagnostics.Stopwatch.StartNew();
         await service.CheckAndSendAlerts(CancellationToken.None);
-        timer.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(15));
+        fourStarted.Task.IsCompletedSuccessfully.Should().BeTrue("the slow messages must run 4 at a time, not one by one");
         (await db.SentSlipAlerts.CountAsync()).Should().Be(20);
         await service.CheckAndSendAlerts(CancellationToken.None);
         (await db.SentSlipAlerts.CountAsync()).Should().Be(20);
