@@ -16,7 +16,10 @@ namespace Orbit.Infrastructure.Tests.AI;
 
 public class ContentModerationServiceTests : IDisposable
 {
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(60);
+
     private readonly StubHttpMessageHandler _handler = new();
+    private readonly ArmedClock _clock = new();
     private readonly ContentModerationService _sut;
     private readonly ServiceProvider _services = new ServiceCollection()
         .AddScoped(_ => Substitute.For<IFeatureFlagService>()).BuildServiceProvider();
@@ -28,7 +31,7 @@ public class ContentModerationServiceTests : IDisposable
         var httpClient = new HttpClient(_handler)
         {
             BaseAddress = new Uri("https://api.openai.com/v1"),
-            Timeout = ContentModerationService.RequestDeadline
+            Timeout = Timeout.InfiniteTimeSpan
         };
         var aiSettings = Options.Create(new AiSettings
         {
@@ -36,7 +39,7 @@ public class ContentModerationServiceTests : IDisposable
             BaseUrl = "https://api.openai.com/v1"
         });
         _sut = new ContentModerationService(httpClient, aiSettings, NullLogger<ContentModerationService>.Instance,
-            _services.GetRequiredService<IServiceScopeFactory>());
+            _services.GetRequiredService<IServiceScopeFactory>(), timeProvider: _clock);
     }
 
     [Fact]
@@ -131,7 +134,14 @@ public class ContentModerationServiceTests : IDisposable
     {
         _handler.Stall = true;
 
-        var result = await _sut.CheckTextAsync("any text").WaitAsync(TimeSpan.FromSeconds(5));
+        var call = _sut.CheckTextAsync("any text");
+        await _handler.WaitForStallAsync(HangGuard);
+        await _clock.WhenArmed(ContentModerationService.RequestDeadline);
+        _clock.Advance(ContentModerationService.RequestDeadline);
+        await _handler.WaitForStallAsync(HangGuard);
+        await _clock.WhenArmed(ContentModerationService.RequestDeadline, 2);
+        _clock.Advance(ContentModerationService.RequestDeadline);
+        var result = await call.WaitAsync(HangGuard);
 
         result.Unavailable.Should().BeTrue();
         result.Flagged.Should().BeFalse();
@@ -148,7 +158,11 @@ public class ContentModerationServiceTests : IDisposable
             {"results":[{"flagged":false,"categories":{}}]}
             """);
 
-        var result = await _sut.CheckTextAsync("any text").WaitAsync(TimeSpan.FromSeconds(5));
+        var call = _sut.CheckTextAsync("any text");
+        await _handler.WaitForStallAsync(HangGuard);
+        await _clock.WhenArmed(ContentModerationService.RequestDeadline);
+        _clock.Advance(ContentModerationService.RequestDeadline);
+        var result = await call.WaitAsync(HangGuard);
 
         result.Unavailable.Should().BeFalse();
         result.Flagged.Should().BeFalse();
@@ -188,9 +202,12 @@ public class ContentModerationServiceTests : IDisposable
     public async Task CheckTextAsync_CallerCancelsDuringStall_DoesNotRetry()
     {
         _handler.Stall = true;
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        using var cancellation = new CancellationTokenSource();
 
-        var act = async () => await _sut.CheckTextAsync("any text", cancellation.Token);
+        var call = _sut.CheckTextAsync("any text", cancellation.Token);
+        await _handler.WaitForStallAsync(HangGuard);
+        await cancellation.CancelAsync();
+        var act = async () => await call.WaitAsync(HangGuard);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         _handler.Calls.Should().Be(1);
@@ -220,6 +237,10 @@ public class ContentModerationServiceTests : IDisposable
         public int FailuresBeforeRecovery { get; set; } = int.MaxValue;
         public int CancelledCalls { get; private set; }
         public int Calls { get; private set; }
+        private readonly SemaphoreSlim _stalled = new(0);
+
+        public async Task WaitForStallAsync(TimeSpan guard) =>
+            (await _stalled.WaitAsync(guard)).Should().BeTrue();
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
@@ -230,7 +251,12 @@ public class ContentModerationServiceTests : IDisposable
 
             if (Stall && Calls <= FailuresBeforeRecovery)
             {
-                try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
+                try
+                {
+                    var stall = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    _stalled.Release();
+                    await stall;
+                }
                 finally { if (cancellationToken.IsCancellationRequested) CancelledCalls++; }
             }
 

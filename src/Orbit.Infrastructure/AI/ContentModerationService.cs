@@ -18,7 +18,8 @@ public partial class ContentModerationService(
     ILogger<ContentModerationService> logger,
     IServiceScopeFactory scopeFactory,
     IConfiguration? configuration = null,
-    IHttpContextAccessor? http = null) : IContentModerationService
+    IHttpContextAccessor? http = null,
+    TimeProvider? timeProvider = null) : IContentModerationService
 {
     public static readonly HttpRequestOptionsKey<bool> HandlesFailedResponse = new("Orbit.ContentModeration.HandlesFailedResponse");
     public static readonly TimeSpan RequestDeadline = TimeSpan.FromSeconds(2);
@@ -36,10 +37,11 @@ public partial class ContentModerationService(
         var account = default(AiEvalAccount);
         var accountResolved = false;
         var settings = aiSettings.Value;
+        var clock = timeProvider ?? TimeProvider.System;
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(RequestDeadline);
+            using var attemptTimer = new CancellationTokenSource(RequestDeadline, clock);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, attemptTimer.Token);
 
             try
             {
