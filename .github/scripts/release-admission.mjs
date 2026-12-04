@@ -37,8 +37,10 @@ export async function productionCommit(api, repo) {
     const deployments = await api(`repos/${repo}/deployments?environment=production&per_page=100&page=${page}`)
     for (const deployment of deployments) {
       if (deployment.environment !== 'production' || deployment.creator?.login !== 'github-actions[bot]') continue
-      const statuses = await api(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`)
-      if (statuses[0]?.state === 'success' && /^[a-f0-9]{40}$/.test(deployment.sha)) return deployment.sha
+      const statuses = await api(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=100`)
+      // GitHub adds `inactive` only to a deployment that had `success`: https://docs.github.com/en/rest/deployments/statuses
+      const current = statuses.find(item => item.state !== 'inactive')
+      if (current?.state === 'success' && /^[a-f0-9]{40}$/.test(deployment.sha)) return deployment.sha
     }
     if (deployments.length < 100) throw new Error('No successful production deployment establishes the migration baseline')
   }

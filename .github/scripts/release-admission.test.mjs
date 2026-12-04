@@ -71,6 +71,15 @@ test('finds production commit from the latest successful production deployment',
   assert.equal(await productionCommit(api, 'owner/repo'), sha)
   await assert.rejects(productionCommit(async () => [], 'owner/repo'), /baseline/)
 })
+test('baseline looks past the inactive status that GitHub adds to a superseded success', async () => {
+  const history = { 1: ['inactive', 'success'], 2: ['inactive', 'failure'], 3: ['inactive'] }
+  const api = async path => {
+    const match = path.match(/deployments\/(\d)\/statuses/)
+    return match ? history[match[1]].map(state => ({ state })) : [3, 2, 1].map(id => ({ id, environment: 'production', sha: String(id).repeat(40), creator: bot }))
+  }
+  assert.equal(await productionCommit(api, 'owner/repo'), '1'.repeat(40))
+  await assert.rejects(productionCommit(async path => path.includes('/statuses') ? [{ state: 'inactive' }] : [{ id: 1, environment: 'production', sha, creator: bot }], 'owner/repo'), /baseline/)
+})
 const files = migrationFiles('src/Orbit.Infrastructure/Migrations/new.cs\nsrc/Orbit.Application/file.cs\n')
 test('migration changes require a fresh completed Render export id before deploy', async () => {
   assert.deepEqual(files, ['src/Orbit.Infrastructure/Migrations/new.cs'])
