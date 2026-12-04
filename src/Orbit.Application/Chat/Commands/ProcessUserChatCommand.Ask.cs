@@ -89,6 +89,12 @@ public partial class ProcessUserChatCommandHandler
         definition = card.Definition;
         if (request.ClientContext!.PartKinds?.Contains(definition.Form, StringComparer.Ordinal) != true)
             return Failed("ask_form_unsupported", "The client does not support this block kind.");
+        return await IssueAskBlockAsync(call, definition, request, results, user, ct);
+    }
+
+    private async Task<ToolCallOutcome> IssueAskBlockAsync(AiToolCall call, AiBlockDefinition definition,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results, User? user, CancellationToken ct)
+    {
         if (HasBoundMissingField(call.Args, results))
         {
             var draft = results.MissingHabitDrafts[JsonArgumentParser.GetOptionalString(call.Args, "draft_call_id")!];
@@ -300,6 +306,9 @@ public partial class ProcessUserChatCommandHandler
             return false;
         var targetHabits = habits.Where(habit => MatchesAskRecord(target.GetString(), null, habit)).ToArray();
         if (targetHabits.Length != 1) return false;
+        if (AboutRecords(ask.Args) is { } about)
+            return about.Count >= 2 && about.All(id => Guid.TryParse(id, out var parsed) && habits.Any(habit => habit.Id == parsed))
+                && !WriteFootprint(call, targetHabits[0], habits).Overlaps(about.Select(Guid.Parse));
         AskToolArguments? input;
         try
         {
@@ -325,14 +334,19 @@ public partial class ProcessUserChatCommandHandler
             if (matches.Length == 0) return false;
             candidates.UnionWith(matches.Select(habit => habit.Id));
         }
-        var footprint = HabitHierarchy.SelfAndDescendants(targetHabits[0], habits.ToLookup(habit => habit.ParentHabitId))
+        return !WriteFootprint(call, targetHabits[0], habits).Overlaps(candidates);
+    }
+
+    private static HashSet<Guid> WriteFootprint(AiToolCall call, Habit target, IReadOnlyList<Habit> habits)
+    {
+        var footprint = HabitHierarchy.SelfAndDescendants(target, habits.ToLookup(habit => habit.ParentHabitId))
             .Select(habit => habit.Id).ToHashSet();
         var parentsById = habits.ToDictionary(habit => habit.Id, habit => habit.ParentHabitId);
-        var parentId = targetHabits[0].ParentHabitId;
+        var parentId = target.ParentHabitId;
         while (parentId is Guid id && footprint.Add(id))
             parentId = parentsById.GetValueOrDefault(id);
         footprint.UnionWith(ArgumentEntityIds(call.Args));
-        return !footprint.Overlaps(candidates);
+        return footprint;
     }
 
     private static bool MatchesAskRecord(string? id, string? label, Habit habit) =>

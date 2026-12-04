@@ -74,6 +74,13 @@ public partial class ProcessUserChatCommandHandlerTests
             .And.NotContain(AskTool.AccountReadInstruction).And.NotContain("A request to choose records needs ask");
         _promptBuilder.DidNotReceive().BuildStatic(Arg.Is<PromptBuildRequest>(prompt => !prompt.ChangePlan));
         request.AccountContext.Should().NotContain(HabitTargetContext.Instruction);
+        var ask = Declaration(request, "ask");
+        ask.GetProperty("description").GetString().Should().Be(AskTool.ChangePlanDescription);
+        var forms = ask.GetProperty("parameters").GetProperty("properties").GetProperty("input").GetProperty("anyOf").EnumerateArray().ToArray();
+        static bool Has(JsonElement form, string field) => form.GetProperty("properties").TryGetProperty(field, out _);
+        forms.Count(form => Has(form, "about")).Should().Be(1);
+        forms.Where(form => !Has(form, "about")).Select(form => Has(form, "draft_call_id")).Should().AllBeEquivalentTo(true);
+        JsonSerializer.Serialize(forms).Should().NotContain("target_ids").And.NotContain("Record and bulk selection require query_habits");
     }
 
     [Theory]

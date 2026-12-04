@@ -231,8 +231,7 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The path of the <c>ai_change_plan</c> flag. No server route, intent read or selection guard decides for the model,
-    /// a tool result holds data or a typed error, and no record card is completed or refused. The tool declarations and the
-    /// other <c>ask</c> checks are those of <see cref="LegacyTurnPolicy"/>.
+    /// a tool result holds data or a typed error, and <c>ask</c> takes record IDs in <c>about</c> with no read-before-ask gate.
     /// </summary>
     private sealed class ChangePlanTurnPolicy : LegacyTurnPolicy
     {
@@ -286,12 +285,26 @@ public partial class ProcessUserChatCommandHandler
 
         public override bool YieldsAskToOfferDefault(ProcessUserChatCommand request, ChatContext context) => false;
 
+        public override bool RefreshesAskSchema => false;
+
         public override bool CompletesRecordCards => false;
+
+        public override Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
+            ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
+            handler.ExecuteChangePlanAskAsync(call, request, results, ct);
 
         public override string HabitTargetContext(string accountContext, ChatContext context) => accountContext;
 
         public override string AskContext(string dynamicContext, ProcessUserChatCommand request) =>
             string.Join(Environment.NewLine, dynamicContext, "Supported ask forms: " + SupportedAskForms(request));
+
+        public override string ToolDescription(IAiTool tool) =>
+            tool is AskTool ? AskTool.ChangePlanDescription : ChatToolDescription(tool);
+
+        public override object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition) =>
+            tool is AskTool ask
+                ? DecorateChatToolSchema(ask, ask.GetChangePlanParameterSchema(), client, composition)
+                : ChatToolSchema(tool, client, composition);
 
         public override string? Instruction(string text) => null;
 
