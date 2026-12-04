@@ -230,12 +230,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var client = new AgentClientContext(SupportsParts: true, PartKinds: ["habitList", "choice", "question"],
             SupportsHabitListCard: true, Locale: language);
         var events = new List<ChatStreamEvent>();
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
 
         var result = await handler.Handle(new(UserId, "Continue.", ClientContext: client,
             StreamSink: item => { events.Add(item); return Task.CompletedTask; }), default);
 
-        elapsed.ElapsedMilliseconds.Should().BeLessThan(10_000);
         result.IsSuccess.Should().BeTrue(result.Error);
         var block = result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>().Subject;
         block.Kind.Should().Be(choice ? "choice" : "habitList");

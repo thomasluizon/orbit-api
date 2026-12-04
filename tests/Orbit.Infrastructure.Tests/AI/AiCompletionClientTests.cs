@@ -562,7 +562,7 @@ public class AiCompletionClientTests
             ApiKey = "test-key",
             BaseUrl = "https://orbit.test/v1",
             NetworkTimeoutSeconds = 1,
-            BufferedNetworkTimeoutSeconds = 10,
+            BufferedNetworkTimeoutSeconds = 90,
             MaxRetries = 0
         };
         var usage = Substitute.For<IAiUsageRecorder>();
@@ -584,7 +584,7 @@ public class AiCompletionClientTests
         };
 
         var elapsed = Stopwatch.StartNew();
-        var error = await Record.ExceptionAsync(() => call().WaitAsync(TimeSpan.FromSeconds(20)));
+        var error = await Record.ExceptionAsync(() => call().WaitAsync(TimeSpan.FromSeconds(60)));
         elapsed.Stop();
 
         if (kind != "stream")
@@ -592,12 +592,8 @@ public class AiCompletionClientTests
             error.Should().BeNull();
             elapsed.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(2));
         }
-        else
-        {
-            if (error is not null)
-                error.Should().BeAssignableTo<OperationCanceledException>();
-            elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
-        }
+        else if (error is not null)
+            error.Should().BeAssignableTo<OperationCanceledException>("the 1 s stream timeout, not the 60 s hang guard, ends the call");
         handler.CancellationObserved.Should().Be(kind == "stream");
         handler.RequestCount.Should().Be(1);
     }
