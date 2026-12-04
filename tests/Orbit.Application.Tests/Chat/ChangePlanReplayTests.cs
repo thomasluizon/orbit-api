@@ -273,10 +273,10 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     private sealed record AboutAskRun(Result<ChatResponse> Result, Habit[] Children, Habit Stranger, List<IssuedAiBlock> Issued,
-        List<IReadOnlyList<AiToolCallResult>> ToolResults);
+        List<IReadOnlyList<AiToolCallResult>> ToolResults, List<AgentExecuteOperationRequest> Held, AiConversationContext Conversation);
 
     private async Task<AboutAskRun> RunAboutAskAsync(int count, string language, string[] partKinds,
-        Func<Habit[], Habit, IEnumerable<object>> about, bool several = false)
+        Func<Habit[], Habit, IEnumerable<object>> about, Func<Habit[], AiToolCall[]>? before = null, bool several = false)
     {
         EnableChangePlan();
         var user = User.Create("Reader", "reader@example.test").Value;
@@ -292,14 +292,15 @@ public partial class ProcessUserChatCommandHandlerTests
         var stranger = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, Guid.NewGuid(), "Private stranger habit", null, null, DueDate: Today)).Value;
         SetupSelectionHabits([parent, .. children, stranger]);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var handler = CreateHandler(query, RealAskTool());
-        HoldSelectionReplayWrites(query);
+        var handler = CreateHandler(query, RealAskTool(), new DeleteHabitTool(_mediator, _habitRepo));
+        var held = HoldSelectionReplayWrites(query, new DeleteHabitTool(_mediator, _habitRepo));
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         var question = language == "en" ? "Which Water - 710ml do you mean?" : "Qual Water - 710ml você quer?";
         var ids = about(children, stranger).Select(item => item is Habit habit ? habit.Id.ToString() : item.ToString());
         var input = new { form = "choice", missing_input = "record_selection", question, about = ids, several, allowFreeText = false };
-        SetupAiResponse(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [new("ask", "ask", JsonSerializer.SerializeToElement(new { input }))] });
+        var conversation = new AiConversationContext { Messages = new List<object>(), Options = new object() };
+        SetupAiResponse(new AiResponse { ConversationContext = conversation, ToolCalls = [.. before?.Invoke(children) ?? [], new("ask", "ask", JsonSerializer.SerializeToElement(new { input }))] });
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
@@ -307,11 +308,20 @@ public partial class ProcessUserChatCommandHandlerTests
             .Returns(Result.Success(new AiResponse { TextMessage = language == "en" ? "Tell me which one." : "Diga qual." }));
         var message = language == "en" ? "Rename my Water - 710ml habit to Water - 1L" : "Renomeia meu hábito Water - 710ml para Water - 1L";
         var result = await handler.Handle(new(UserId, message, ClientContext: new(SupportsParts: true, PartKinds: partKinds, Locale: language)), default);
-        return new AboutAskRun(result, children, stranger, issued, toolResults);
+        return new AboutAskRun(result, children, stranger, issued, toolResults, held, conversation);
     }
 
-    private static IEnumerable<Habit> Shuffled(Habit[] children) =>
-        children.Where((_, index) => index % 2 == 1).Concat(children.Where((_, index) => index % 2 == 0));
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangePlan_DeleteBesideAnAboutAskIsPreparedOnlyOutsideTheHierarchyOfEachRecord(bool targetsTheParent)
+    {
+        var run = await RunAboutAskAsync(3, "en", ["choice"], (children, _) => children[..2], children =>
+            [new("delete_habit", "delete", JsonSerializer.SerializeToElement(new { habit_id = targetsTheParent ? children[0].ParentHabitId : children[2].Id }))]);
+
+        run.Issued.Should().ContainSingle();
+        run.Held.Select(request => request.OperationId).Should().Equal(targetsTheParent ? [] : ["delete_habit"]);
+    }
 
     [Theory]
     [InlineData(2, "en", false)]
@@ -324,7 +334,8 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData(10, "pt-BR", true)]
     public async Task ChangePlan_AskAboutRecordsBuildsOneOptionForEachRecordInTheAppListOrder(int count, string language, bool several)
     {
-        var run = await RunAboutAskAsync(count, language, ["choice", "question"], (children, _) => Shuffled(children), several);
+        var run = await RunAboutAskAsync(count, language, ["choice", "question"],
+            (children, _) => children.Where((_, index) => index % 2 == 1).Concat(children.Where((_, index) => index % 2 == 0)), several: several);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         var definition = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
@@ -357,12 +368,12 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData(5, new[] { "choice" }, 4, "pt-BR")]
     public async Task ChangePlan_AskAboutTooManyRecordsReturnsTooManyCandidates(int count, string[] partKinds, int limit, string language)
     {
-        var run = await RunAboutAskAsync(count, language, partKinds, (children, _) => children);
+        var run = await RunAboutAskAsync(count, language, partKinds, (children, _) => children, _ => [AskSelectionRead("Water")]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Issued.Should().BeEmpty();
-        var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Subject;
-        failed.Success.Should().BeFalse();
+        run.Conversation.ToolDeclarationUpdates.Should().BeEmpty("after a read the flag declaration of ask still holds about");
+        var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle(result => result.Name == "ask").Subject;
         failed.Error.Should().Be("too_many_candidates");
         JsonSerializer.Serialize(failed.Payload).Should().Be($$"""{"error":"too_many_candidates","count":{{count}},"limit":{{limit}}}""");
     }
@@ -383,8 +394,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Subject;
         failed.Error.Should().Be("unknown_record");
         JsonSerializer.Serialize(failed.Payload).Should().Be("""{"error":"unknown_record","count":1}""");
-        JsonSerializer.Serialize(failed).Should().NotContain("Private stranger habit")
-            .And.NotContain(run.Stranger.Id.ToString());
+        JsonSerializer.Serialize(failed).Should().NotContain("Private stranger habit").And.NotContain(run.Stranger.Id.ToString());
     }
 
     [Theory]

@@ -307,11 +307,8 @@ public partial class ProcessUserChatCommandHandler
         var targetHabits = habits.Where(habit => MatchesAskRecord(target.GetString(), null, habit)).ToArray();
         if (targetHabits.Length != 1) return false;
         if (AboutRecords(ask.Args) is { } about)
-        {
-            var owned = habits.ToDictionary(habit => habit.Id);
-            return about.Count >= 2 && about.All(id => Guid.TryParse(id, out var parsed) && owned.ContainsKey(parsed))
+            return about.Count >= 2 && about.All(id => Guid.TryParse(id, out var parsed) && habits.Any(habit => habit.Id == parsed))
                 && !WriteFootprint(call, targetHabits[0], habits).Overlaps(about.Select(Guid.Parse));
-        }
         AskToolArguments? input;
         try
         {
