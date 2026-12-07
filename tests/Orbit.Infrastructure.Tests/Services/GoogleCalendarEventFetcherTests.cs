@@ -63,8 +63,120 @@ public class GoogleCalendarEventFetcherTests
         => _api.ListEventsAsync(Token, calendarId, Arg.Any<DateTime?>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
             .Returns(events.ToList());
 
+    private void StubMasters(string calendarId, params Event[] masters)
+        => _api.ListRecurringMastersAsync(Token, calendarId, Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+            .Returns(masters.ToList());
+
+    private static Event Master(string id, string rule, string? timeZone = "Europe/Lisbon")
+        => new() { Id = id, Recurrence = [rule], Start = new EventDateTime { TimeZone = timeZone } };
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(40)]
+    public async Task FetchAsync_ManyRecurringSeries_KeepsAConstantCallCountAndEveryRule(int series)
+    {
+        StubCalendars(Calendar("a", "owner"));
+        StubEvents("a", Enumerable.Range(0, series)
+            .Select(index => TimedEvent($"inst-{index}", $"Series {index}", $"master-{index}")).ToArray());
+        StubMasters("a", Enumerable.Range(0, series)
+            .Select(index => Master($"master-{index}", $"RRULE:FREQ=WEEKLY;INTERVAL={index + 1}")).ToArray());
+
+        var result = await _fetcher.FetchAsync(Token, null, null, default);
+
+        result.Should().HaveCount(series).And.OnlyContain(item => item.IsRecurring);
+        result.Select(item => item.RecurrenceRule).Should().Equal(Enumerable.Range(0, series)
+            .Select(index => $"RRULE:FREQ=WEEKLY;INTERVAL={index + 1}"));
+        _api.ReceivedCalls().Should().HaveCount(3, "one calendar list, one instance list and one master list");
+    }
+
     [Fact]
-    public async Task FetchAsync_ThreeCalendarsAndThirtyMasters_OverlapsCallsWithinTheSharedCapAndPreservesOrder()
+    public async Task FetchAsync_MasterListFails_ThrowsTransientInsteadOfDroppingTheSeries()
+    {
+        StubCalendars(Calendar("a", "owner"));
+        StubEvents("a", TimedEvent("solo", "One off"), TimedEvent("inst", "Weekly", "master"));
+        _api.ListRecurringMastersAsync(Token, "a", Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+            .Returns<Task<IReadOnlyList<Event>>>(_ => throw new HttpRequestException("reset"));
+
+        var act = async () => await _fetcher.FetchAsync(Token, null, null, default);
+
+        (await act.Should().ThrowAsync<CalendarProviderException>()).Which.Kind.Should().Be(CalendarFetchErrorKind.Transient);
+    }
+
+    [Fact]
+    public async Task FetchAsync_InstanceWithoutItsMaster_ThrowsTransient()
+    {
+        StubCalendars(Calendar("a", "owner"));
+        StubEvents("a", TimedEvent("inst-1", "Weekly", "listed"), TimedEvent("inst-2", "Daily", "absent"));
+        StubMasters("a", Master("listed", "RRULE:FREQ=WEEKLY"));
+
+        var act = async () => await _fetcher.FetchAsync(Token, null, null, default);
+
+        (await act.Should().ThrowAsync<CalendarProviderException>()).Which.Kind.Should().Be(CalendarFetchErrorKind.Transient);
+    }
+
+    [Fact]
+    public async Task FetchAsync_OnlySingleEvents_SkipsTheMasterList()
+    {
+        StubCalendars(Calendar("a", "owner"));
+        StubEvents("a", TimedEvent("solo", "One off"));
+
+        (await _fetcher.FetchAsync(Token, null, null, default)).Should().ContainSingle();
+
+        await _api.DidNotReceive().ListRecurringMastersAsync(Token, Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>());
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, "rateLimitExceeded")]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, "userRateLimitExceeded")]
+    [InlineData(System.Net.HttpStatusCode.TooManyRequests, null)]
+    public async Task FetchAsync_RateLimitBurst_IsRetriedWithBackoff(System.Net.HttpStatusCode status, string? reason)
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        using var fetcher = new GoogleCalendarEventFetcher(_api, _logger, null, clock);
+        StubCalendars(Calendar("a", "owner"));
+        var calls = 0;
+        _api.ListEventsAsync(Token, "a", Arg.Any<DateTime?>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+            .Returns(_ => ++calls <= 2
+                ? throw GoogleError(status, reason, "Queries per minute per user")
+                : Task.FromResult<IReadOnlyList<Event>>([TimedEvent("solo", "One off")]));
+
+        var fetch = fetcher.FetchAsync(Token, null, null, default);
+        while (!fetch.IsCompleted)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1);
+        }
+
+        (await fetch).Should().ContainSingle();
+        calls.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task FetchAsync_RateLimitPastTheDeadline_ThrowsTransient()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["CalendarSync:FetchDeadlineSeconds"] = "10" }).Build();
+        using var fetcher = new GoogleCalendarEventFetcher(_api, _logger, configuration, clock);
+        StubCalendars(Calendar("a", "owner"));
+        _api.ListEventsAsync(Token, "a", Arg.Any<DateTime?>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+            .Returns<Task<IReadOnlyList<Event>>>(_ => throw GoogleError(System.Net.HttpStatusCode.Forbidden, "rateLimitExceeded", "Rate Limit Exceeded"));
+
+        var fetch = fetcher.FetchAsync(Token, null, null, default);
+        while (!fetch.IsCompleted)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1);
+        }
+
+        var act = async () => await fetch;
+        (await act.Should().ThrowAsync<CalendarProviderException>()).Which.Kind.Should().Be(CalendarFetchErrorKind.Transient);
+        _api.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IGoogleCalendarApi.ListEventsAsync))
+            .Should().BeLessThan(7, "the 10 second deadline ends the backoff before the retry cap");
+    }
+
+    [Fact]
+    public async Task FetchAsync_ThreeCalendarsAndThirtySeries_OverlapsCallsWithinTheSharedCapAndPreservesOrder()
     {
         StubCalendars(Calendar("a", "owner"), Calendar("b", "owner"), Calendar("c", "owner"));
         var active = 0;
@@ -80,15 +192,16 @@ public class GoogleCalendarEventFetcherTests
             .Returns(call => Delayed<IReadOnlyList<Event>>(Enumerable.Range(0, 30)
                 .Select(index => TimedEvent($"{call.ArgAt<string>(1)}-{index}", "Recurring", $"master-{index}")).ToArray(),
                 call.Arg<CancellationToken>()));
-        _api.GetEventAsync(Token, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(call => Delayed(new Event { Recurrence = ["RRULE:FREQ=DAILY"] }, call.Arg<CancellationToken>()));
+        _api.ListRecurringMastersAsync(Token, Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+            .Returns(call => Delayed<IReadOnlyList<Event>>(Enumerable.Range(0, 30)
+                .Select(index => Master($"master-{index}", "RRULE:FREQ=DAILY")).ToArray(), call.Arg<CancellationToken>()));
 
         var result = await _fetcher.FetchAsync(Token, null, null, default);
 
         peak.Should().BeInRange(2, 4);
         result.Select(item => (item.CalendarId, item.Id)).Should().Equal(new[] { "a", "b", "c" }
             .SelectMany(calendar => Enumerable.Range(0, 30).Select(index => (calendar, $"master-{index}"))));
-        await _api.Received(90).GetEventAsync(Token, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _api.Received(3).ListRecurringMastersAsync(Token, Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>());
     }
 
     [Fact]
@@ -231,6 +344,8 @@ public class GoogleCalendarEventFetcherTests
             TimedEvent("a-inst-1", "Standup", recurringEventId: "master"),
             TimedEvent("a-inst-2", "Standup", recurringEventId: "master"));
         StubEvents("b", TimedEvent("b-inst-1", "Standup", recurringEventId: "master"));
+        StubMasters("a", Master("master", "RRULE:FREQ=DAILY"));
+        StubMasters("b", Master("master", "RRULE:FREQ=DAILY"));
 
         var result = await _fetcher.FetchAsync(Token, null, null, CancellationToken.None);
 
@@ -247,16 +362,16 @@ public class GoogleCalendarEventFetcherTests
             "a",
             LisbonInstance("inst-jan", new DateTimeOffset(2027, 1, 7, 3, 30, 0, TimeSpan.Zero)),
             LisbonInstance("inst-jan-2", new DateTimeOffset(2027, 1, 14, 3, 30, 0, TimeSpan.Zero)));
-        _api.GetEventAsync(Token, "a", "master-lisbon", Arg.Any<CancellationToken>())
-            .Returns(new Event
+        StubMasters("a", new Event
+        {
+            Id = "master-lisbon",
+            Recurrence = ["RRULE:FREQ=DAILY;BYDAY=TH"],
+            Start = new EventDateTime
             {
-                Recurrence = ["RRULE:FREQ=DAILY;BYDAY=TH"],
-                Start = new EventDateTime
-                {
-                    DateTimeDateTimeOffset = new DateTimeOffset(2027, 1, 7, 3, 30, 0, TimeSpan.Zero),
-                    TimeZone = "Europe/Lisbon"
-                }
-            });
+                DateTimeDateTimeOffset = new DateTimeOffset(2027, 1, 7, 3, 30, 0, TimeSpan.Zero),
+                TimeZone = "Europe/Lisbon"
+            }
+        });
 
         var result = await _fetcher.FetchAsync(Token, null, null, CancellationToken.None);
 
@@ -271,7 +386,7 @@ public class GoogleCalendarEventFetcherTests
         var response = JsonSerializer.SerializeToElement(result[0], ResponseOptions);
         response.TryGetProperty("recurrenceTimeZone", out var zone).Should().BeTrue();
         zone.GetString().Should().Be("Europe/Lisbon");
-        await _api.Received(1).GetEventAsync(Token, "a", "master-lisbon", Arg.Any<CancellationToken>());
+        await _api.Received(1).ListRecurringMastersAsync(Token, "a", Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>());
     }
 
     [Fact]
@@ -281,12 +396,7 @@ public class GoogleCalendarEventFetcherTests
         var instance = LisbonInstance("inst-jan", new DateTimeOffset(2027, 1, 7, 3, 30, 0, TimeSpan.Zero));
         instance.Start.TimeZone = "Etc/GMT-5";
         StubEvents("a", instance);
-        _api.GetEventAsync(Token, "a", "master-lisbon", Arg.Any<CancellationToken>())
-            .Returns(new Event
-            {
-                Recurrence = ["RRULE:FREQ=DAILY;BYDAY=TH"],
-                Start = new EventDateTime { TimeZone = "Europe/Lisbon" }
-            });
+        StubMasters("a", Master("master-lisbon", "RRULE:FREQ=DAILY;BYDAY=TH"));
 
         var result = await _fetcher.FetchAsync(Token, null, null, CancellationToken.None);
 
@@ -307,16 +417,7 @@ public class GoogleCalendarEventFetcherTests
             DateTimeDateTimeOffset = new DateTimeOffset(2027, 1, 7, 3, 30, 0, TimeSpan.Zero)
         };
         StubEvents("a", instance);
-        _api.GetEventAsync(Token, "a", "master-lisbon", Arg.Any<CancellationToken>())
-            .Returns(new Event
-            {
-                Recurrence = ["RRULE:FREQ=DAILY;BYDAY=TH"],
-                Start = new EventDateTime
-                {
-                    DateTimeDateTimeOffset = new DateTimeOffset(2027, 1, 7, 3, 30, 0, TimeSpan.Zero),
-                    TimeZone = "Europe/Lisbon"
-                }
-            });
+        StubMasters("a", Master("master-lisbon", "RRULE:FREQ=DAILY;BYDAY=TH"));
 
         var result = await _fetcher.FetchAsync(Token, null, null, CancellationToken.None);
 
@@ -464,8 +565,8 @@ public class GoogleCalendarEventFetcherTests
         else
         {
             StubEvents("a", TimedEvent("instance", "Recurring", "master"));
-            _api.GetEventAsync(Token, "a", "master", Arg.Any<CancellationToken>())
-                .Returns<Task<Event>>(_ => throw error);
+            _api.ListRecurringMastersAsync(Token, "a", Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+                .Returns<Task<IReadOnlyList<Event>>>(_ => throw error);
         }
     }
 

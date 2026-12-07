@@ -59,8 +59,16 @@ internal sealed class GoogleCalendarApi(TimeSpan httpTimeout) : IGoogleCalendarA
         return entries;
     }
 
-    public async Task<IReadOnlyList<Event>> ListEventsAsync(
+    public Task<IReadOnlyList<Event>> ListEventsAsync(
         string accessToken, string calendarId, DateTime? updatedMin, CancellationToken ct, CalendarReadWindow? window = null)
+        => ListEventPagesAsync(accessToken, service => BuildEventsRequest(service, calendarId, updatedMin, window, singleEvents: true), ct);
+
+    public Task<IReadOnlyList<Event>> ListRecurringMastersAsync(
+        string accessToken, string calendarId, CancellationToken ct, CalendarReadWindow? window = null)
+        => ListEventPagesAsync(accessToken, service => BuildEventsRequest(service, calendarId, null, window, singleEvents: false), ct);
+
+    private async Task<IReadOnlyList<Event>> ListEventPagesAsync(
+        string accessToken, Func<CalendarService, EventsResource.ListRequest> build, CancellationToken ct)
     {
         var service = _services.GetOrAdd(accessToken, token => new Lazy<CalendarService>(() => CreateCalendarService(token))).Value;
 
@@ -68,7 +76,7 @@ internal sealed class GoogleCalendarApi(TimeSpan httpTimeout) : IGoogleCalendarA
         string? pageToken = null;
         do
         {
-            var request = BuildEventsRequest(service, calendarId, updatedMin, window);
+            var request = build(service);
             request.PageToken = pageToken;
             var response = await request.ExecuteAsync(ct);
             if (response.Items is { Count: > 0 })
@@ -80,22 +88,21 @@ internal sealed class GoogleCalendarApi(TimeSpan httpTimeout) : IGoogleCalendarA
         return events;
     }
 
-    public async Task<Event> GetEventAsync(string accessToken, string calendarId, string eventId, CancellationToken ct)
-    {
-        var service = _services.GetOrAdd(accessToken, token => new Lazy<CalendarService>(() => CreateCalendarService(token))).Value;
-        return await service.Events.Get(calendarId, eventId).ExecuteAsync(ct);
-    }
-
+    /// <summary>
+    /// One events.list request over the read window. Instances use singleEvents=true and start order.
+    /// Masters use singleEvents=false with no order, because Google allows start order only with single events.
+    /// </summary>
     private static EventsResource.ListRequest BuildEventsRequest(
-        CalendarService service, string calendarId, DateTime? updatedMin, CalendarReadWindow? window = null)
+        CalendarService service, string calendarId, DateTime? updatedMin, CalendarReadWindow? window, bool singleEvents)
     {
         var request = service.Events.List(calendarId);
-        request.SingleEvents = true;
+        request.SingleEvents = singleEvents;
         var fromAtUtc = window?.FromAtUtc ?? TimeProvider.System.GetUtcNow().UtcDateTime;
         request.TimeMinDateTimeOffset = new DateTimeOffset(DateTime.SpecifyKind(fromAtUtc, DateTimeKind.Utc));
         request.TimeMaxDateTimeOffset = new DateTimeOffset(DateTime.SpecifyKind(window?.ToAtUtc ?? fromAtUtc.AddDays(60), DateTimeKind.Utc));
         request.MaxResults = EventsPageSize;
-        request.OrderBy = EventsResource.ListRequest.OrderByEnum.StartTime;
+        if (singleEvents)
+            request.OrderBy = EventsResource.ListRequest.OrderByEnum.StartTime;
 
         if (updatedMin.HasValue)
         {
