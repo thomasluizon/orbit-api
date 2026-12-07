@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Google.Apis.Calendar.v3.Data;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Orbit.Application.Calendar.Services;
@@ -114,17 +115,6 @@ public class GoogleCalendarEventFetcherTests
         (await act.Should().ThrowAsync<CalendarProviderException>()).Which.Kind.Should().Be(CalendarFetchErrorKind.Transient);
     }
 
-    [Fact]
-    public async Task FetchAsync_OnlySingleEvents_SkipsTheMasterList()
-    {
-        StubCalendars(Calendar("a", "owner"));
-        StubEvents("a", TimedEvent("solo", "One off"));
-
-        (await _fetcher.FetchAsync(Token, null, null, default)).Should().ContainSingle();
-
-        await _api.DidNotReceive().ListRecurringMastersAsync(Token, Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>());
-    }
-
     [Theory]
     [InlineData(System.Net.HttpStatusCode.Forbidden, "rateLimitExceeded")]
     [InlineData(System.Net.HttpStatusCode.Forbidden, "userRateLimitExceeded")]
@@ -155,7 +145,7 @@ public class GoogleCalendarEventFetcherTests
     public async Task FetchAsync_RateLimitPastTheDeadline_ThrowsTransient()
     {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
-        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+        var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["CalendarSync:FetchDeadlineSeconds"] = "10" }).Build();
         using var fetcher = new GoogleCalendarEventFetcher(_api, _logger, configuration, clock);
         StubCalendars(Calendar("a", "owner"));
@@ -438,6 +428,7 @@ public class GoogleCalendarEventFetcherTests
 
         result.Should().ContainSingle();
         result[0].SourceTimeZone.Should().BeNull();
+        await _api.DidNotReceive().ListRecurringMastersAsync(Token, Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>());
     }
 
     private static Event LisbonInstance(string id, DateTimeOffset start)

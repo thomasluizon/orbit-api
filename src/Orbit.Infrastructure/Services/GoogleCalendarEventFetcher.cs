@@ -57,6 +57,17 @@ internal sealed partial class GoogleCalendarEventFetcher(
             TimeSpan.FromSeconds(Math.Clamp(configuration?.GetValue("CalendarSync:FetchDeadlineSeconds", 90) ?? 90, 1, 300)), _clock);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
         ct = deadline.Token;
+        try { return await FetchTargets(accessToken, selectedCalendarIds, updatedMin, ct, window); }
+        catch (OperationCanceledException ex) when (timer.IsCancellationRequested)
+        {
+            throw new CalendarProviderException(CalendarFetchErrorKind.Transient, null,
+                "The calendar read passed its deadline.", ex);
+        }
+    }
+
+    private async Task<List<CalendarEventItem>> FetchTargets(string accessToken,
+        IReadOnlyCollection<string>? selectedCalendarIds, DateTime? updatedMin, CancellationToken ct, CalendarReadWindow? window)
+    {
         var calendars = await ListCalendarEntries(accessToken, ct);
         var targets = SelectTargetCalendars(calendars, selectedCalendarIds);
 

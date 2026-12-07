@@ -27,15 +27,8 @@ public sealed class GoogleCalendarApiTests
             new Google.Apis.Calendar.v3.Data.Events { Items = [new Event { Id = "second" }] });
         var result = await new GoogleCalendarApi(TimeSpan.FromSeconds(10), handler).ListEventsAsync("token", "calendar", null, default);
         result.Select(x => x.Id).Should().Equal("first", "second");
+        handler.Urls[0].Query.Should().Contain("singleEvents=true").And.Contain("orderBy=startTime");
         handler.Urls[1].Query.Should().Contain("pageToken=next");
-    }
-
-    [Fact]
-    public async Task ListEvents_ReadsSingleEventsInStartOrder()
-    {
-        var handler = new PagesHandler(new Google.Apis.Calendar.v3.Data.Events { Items = [] });
-        await new GoogleCalendarApi(TimeSpan.FromSeconds(10), handler).ListEventsAsync("token", "calendar", null, default);
-        handler.Urls.Single().Query.Should().Contain("singleEvents=true").And.Contain("orderBy=startTime");
     }
 
     [Fact]
