@@ -32,7 +32,7 @@ jobs:
       # It pins a release commit, because a moving tag is an unpinned dependency.
       - name: Run agent
         id: claude
-        uses: pullfrog/pullfrog@4e108af92ae705e13a5368c446f34cccf8e111c8 # v0, release 0.1.150
+        uses: pullfrog/pullfrog@f06b548b3709782e60cb21d47a70bf083c82d783 # v0, release 0.1.166
         with:
           prompt: ${{ inputs.prompt }}
           model: anthropic/claude-opus-5-5
