@@ -74,10 +74,37 @@ render_follow_image_owner() (
   fi
 )
 
+# WHY: GHCR creates a package as private and keeps that visibility, even for a package that a public repository publishes:
+# https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility
+# Render pulls the image with no credential, and GHCR gives an anonymous pull token only for a public package:
+# https://distribution.github.io/distribution/spec/auth/token/
+render_require_public_image() (
+  set -euo pipefail
+  image_url=$1
+  repository=${image_url#ghcr.io/}
+  repository=${repository%@*}
+  reference=${image_url#*@}
+  token=$(curl --silent --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 \
+    "https://ghcr.io/token?scope=repository:$repository:pull" | jq -r '.token // empty' 2>/dev/null) || token=''
+  status=000
+  if [ -n "$token" ]; then
+    status=$(curl --silent --head --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 \
+      --output /dev/null --write-out '%{http_code}' \
+      --header "Authorization: Bearer $token" \
+      --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
+      "https://ghcr.io/v2/$repository/manifests/$reference") || status=000
+  fi
+  if [ "$status" != 200 ]; then
+    echo "::error::Anonymous pull of $image_url failed (HTTP $status). Render pulls with no credential. Change the visibility of the package $repository to Public in its package settings, then rerun this job"
+    exit 1
+  fi
+)
+
 render_deploy() (
   set -euo pipefail
   service_name=$1
   image_url="ghcr.io/${IMAGE_OWNER:?IMAGE_OWNER must hold the lowercase repository owner}/orbit-api@$IMAGE_DIGEST"
+  render_require_public_image "$image_url"
   render_follow_image_owner "$image_url"
   payload=$(jq -cn --arg image "$image_url" '{imageUrl: $image}')
   response_file=$(mktemp)
