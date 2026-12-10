@@ -52,7 +52,11 @@ public partial class ProcessUserChatCommandHandlerTests
         request.SystemPrompt.Should().StartWith("static prompt");
         _promptBuilder.DidNotReceive().BuildStatic(Arg.Is<PromptBuildRequest>(prompt => prompt.ChangePlan));
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        Declaration(request, "query_habits").GetProperty("description").GetString().Should().Be(query.Description);
+        var declaration = Declaration(request, "query_habits");
+        declaration.GetProperty("description").GetString().Should().Be(query.Description);
+        declaration.GetProperty("parameters").GetProperty("properties").GetProperty("for_selection").GetProperty("description")
+            .GetString().Should().Be(JsonSerializer.SerializeToElement(query.GetParameterSchema())
+                .GetProperty("properties").GetProperty("for_selection").GetProperty("description").GetString());
         var ask = Declaration(request, "ask");
         ask.GetProperty("description").GetString().Should().Be(RealAskTool().Description);
         JsonSerializer.Serialize(ask).Should().NotContain("\"about\"").And.Contain("target_ids");
@@ -74,6 +78,13 @@ public partial class ProcessUserChatCommandHandlerTests
             .And.NotContain(AskTool.AccountReadInstruction).And.NotContain("A request to choose records needs ask");
         _promptBuilder.DidNotReceive().BuildStatic(Arg.Is<PromptBuildRequest>(prompt => !prompt.ChangePlan));
         request.AccountContext.Should().NotContain(HabitTargetContext.Instruction);
+        var query = Declaration(request, "query_habits");
+        query.GetProperty("description").GetString().Should().Be(ChangePlanToolDescriptions.QueryHabits)
+            .And.NotContain("for_selection").And.NotContain("then ask");
+        var queryProperties = query.GetProperty("parameters").GetProperty("properties");
+        queryProperties.GetProperty("for_selection").GetProperty("description").GetString()
+            .Should().Be(ChangePlanToolDescriptions.ForSelection);
+        queryProperties.GetProperty("limit").GetProperty("maximum").GetInt32().Should().Be(200);
         var ask = Declaration(request, "ask");
         ask.GetProperty("description").GetString().Should().Be(AskTool.ChangePlanDescription);
         var forms = ask.GetProperty("parameters").GetProperty("properties").GetProperty("input").GetProperty("anyOf").EnumerateArray().ToArray();
@@ -81,6 +92,21 @@ public partial class ProcessUserChatCommandHandlerTests
         forms.Count(form => Has(form, "about")).Should().Be(1);
         forms.Where(form => !Has(form, "about")).Select(form => Has(form, "draft_call_id")).Should().AllBeEquivalentTo(true);
         JsonSerializer.Serialize(forms).Should().NotContain("target_ids").And.NotContain("Record and bulk selection require query_habits");
+    }
+
+    [Fact]
+    public void ChangePlanToolDescriptions_AddARouteToAToolAndKeepAnyOtherDescription()
+    {
+        var metrics = Substitute.For<Orbit.Application.Chat.Tools.IAiTool>();
+        metrics.Name.Returns("get_habit_metrics");
+        var other = Substitute.For<Orbit.Application.Chat.Tools.IAiTool>();
+        other.Name.Returns("get_profile");
+
+        ChangePlanToolDescriptions.For(metrics, "Metrics of a habit.")
+            .Should().StartWith("Metrics of a habit. ").And.Contain("Never call it with an empty or invented habit_id.");
+        ChangePlanToolDescriptions.For(other, "The profile.").Should().Be("The profile.");
+        ChangePlanToolDescriptions.QueryHabits.Should().NotContain("then ask").And.NotContain("for_selection");
+        ChangePlanToolDescriptions.ForSelection.Should().NotContain("then ask").And.NotContain("requires ask");
     }
 
     [Theory]
