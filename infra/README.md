@@ -71,7 +71,9 @@ Each image build restores the packages again and uses no GitHub Actions layer ca
 
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
-Production keeps the main-only selection and the healthy staging admission. The override `force_unstaged` bypasses only the current staging health. It still needs a successful staging digest record for the commit. A legacy record without a digest needs a new staging release of that commit.
+Production keeps the main-only selection and the healthy staging admission. The production job also reads the recorded image under the current repository owner, because a repository transfer can leave an older image with the former owner.
+
+The override `force_unstaged` bypasses the staging admission. It promotes a successful staging digest record when the registry gives that image. Without such a record or image, it builds the commit again. A normal release then stops, so release that commit to staging again.
 
 ## Startup migrations and long migrations
 
