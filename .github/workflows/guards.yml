@@ -78,7 +78,7 @@ jobs:
 
       - name: API release admission tests
         if: ${{ !cancelled() }}
-        run: node --test .github/scripts/release-admission.test.mjs .github/scripts/stripe-webhook-version.test.mjs
+        run: node --test .github/scripts/release-admission.test.mjs .github/scripts/stripe-webhook-version.test.mjs .github/scripts/render-release-image.test.mjs
 
       - name: CI input selection tests
         if: ${{ !cancelled() }}
