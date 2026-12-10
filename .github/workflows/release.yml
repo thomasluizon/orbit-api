@@ -221,6 +221,16 @@ jobs:
             exit 1
           fi
           digest=$(jq -er '.payload.image_digest' <<< "$record")
+          # WHY: a repository transfer can leave the package, and so an older digest, with the former owner:
+          # https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository
+          if ! docker buildx imagetools inspect "ghcr.io/$IMAGE_OWNER/orbit-api@$digest" > /dev/null; then
+            if [ "$FORCE_UNSTAGED" = true ]; then
+              echo 'build_required=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Cannot read ghcr.io/$IMAGE_OWNER/orbit-api@$digest. Check that the package is public, then release that SHA to staging again"
+            exit 1
+          fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "Verified staging deployment: $deployment_id"
