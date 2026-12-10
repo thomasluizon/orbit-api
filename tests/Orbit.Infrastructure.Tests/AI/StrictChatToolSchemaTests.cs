@@ -82,7 +82,7 @@ public sealed class StrictChatToolSchemaTests(ITestOutputHelper output)
         yield return ("change-plan", ask.GetChangePlanParameterSchema());
     }
 
-    private static int ObjectDepth(JsonElement schema) => ObjectDepth(schema, schema, []);
+    internal static int ObjectDepth(JsonElement schema) => ObjectDepth(schema, schema, []);
 
     private static int ObjectDepth(JsonElement schema, JsonElement root, HashSet<string> active)
     {

@@ -62,6 +62,8 @@ public partial class ProcessUserChatCommandHandlerTests
         JsonSerializer.Serialize(ask).Should().NotContain("\"about\"").And.Contain("target_ids");
         request.SystemPrompt.Should().Contain(AskTool.AccountReadInstruction);
         request.AccountContext.Should().Contain(HabitTargetContext.Instruction);
+        request.SystemPrompt.Should().Contain(PlanToolDeclaration.Instruction).And.Contain(TerminalWriteDirective.Instruction);
+        JsonSerializer.Serialize(request.ToolDeclarations).Should().Contain($"\"name\":\"{PlanToolDeclaration.Name}\"");
     }
 
     [Fact]
@@ -92,6 +94,8 @@ public partial class ProcessUserChatCommandHandlerTests
         forms.Count(form => Has(form, "about")).Should().Be(1);
         forms.Where(form => !Has(form, "about")).Select(form => Has(form, "draft_call_id")).Should().AllBeEquivalentTo(true);
         JsonSerializer.Serialize(forms).Should().NotContain("target_ids").And.NotContain("Record and bulk selection require query_habits");
+        request.SystemPrompt.Should().Contain(ChangeDeclarations.Instruction).And.NotContain(PlanToolDeclaration.Instruction).And.NotContain(TerminalWriteDirective.Instruction);
+        JsonSerializer.Serialize(request.ToolDeclarations).Should().NotContain($"\"name\":\"{PlanToolDeclaration.Name}\"");
     }
 
     [Fact]
