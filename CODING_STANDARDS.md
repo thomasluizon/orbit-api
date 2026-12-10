@@ -48,6 +48,7 @@ A green check does not prove that the code is right. These tests pass while the 
 - LIE-2 Structure-sensitive test. The test reads a `.cs` source file as text and checks its layout, order or names. It breaks on a safe refactor and passes when the behaviour is wrong. Call the handler, the endpoint or the type instead. A repository-wide guard test (a ban that scans every file) lives in a `Guards` folder of its test project. Check: `ORBIT0005`.
 - LIE-3 A test that cannot fail. A substitute replaces the code under test or hides its real failure modes. Substitute only a port that Infrastructure implements: a repository, the unit of work, a clock or date service, and an outside service (OpenAI, Stripe, Firebase, Amazon SES, VAPID). Never substitute a handler, `IMediator`, a domain type or an Application service in a test that a pull request adds or changes. When code is hard to test without that substitute, change its interface.
 - LIE-4 A test that passes on the code before the fix does not prove the fix. Run it red before the fix.
+- LIE-5 Real elapsed time bound. The test asserts an upper bound on a `Stopwatch` value or on the difference of two real clock reads. A loaded runner fires a real timer late, so the test fails at random. Drive the deadline with a fake `TimeProvider`, or assert the behaviour that bounds the time. A deliberate performance measurement takes `[Trait("Category", "Performance")]`. Check: `ORBIT0007`.
 
 ## Smells
 
