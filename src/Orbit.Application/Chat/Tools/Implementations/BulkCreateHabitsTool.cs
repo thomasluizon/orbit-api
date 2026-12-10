@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using MediatR;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Tags.Commands;
 using Orbit.Application.Tags.Queries;
 using Orbit.Domain.ValueObjects;
@@ -339,6 +340,10 @@ public partial class BulkCreateHabitsTool(
         if (frequencyUnit == Orbit.Domain.Enums.FrequencyUnit.Week && frequencyQuantity == 1 && days is { Count: > 0 }
             && JsonArgumentParser.GetOptionalBool(el, IsFlexible) != true)
             frequencyUnit = Orbit.Domain.Enums.FrequencyUnit.Day;
+        var isGeneral = JsonArgumentParser.GetOptionalBool(el, "is_general") ?? false;
+        var (startDate, dueDate) = frequencyUnit is null && (oneTime || isRoot) && !isGeneral
+            ? OneTimeStartDate.Fold(JsonArgumentParser.ParseDateOnly(el, StartDate), JsonArgumentParser.ParseDateOnly(el, DueDate))
+            : (JsonArgumentParser.ParseDateOnly(el, StartDate), JsonArgumentParser.ParseDateOnly(el, DueDate));
         return new BulkHabitItem(
             title ?? string.Empty,
             JsonArgumentParser.GetOptionalString(el, "description"),
@@ -346,10 +351,10 @@ public partial class BulkCreateHabitsTool(
             frequencyQuantity,
             Days: days,
             IsBadHabit: JsonArgumentParser.GetOptionalBool(el, IsBadHabit) ?? false,
-            DueDate: JsonArgumentParser.ParseDateOnly(el, DueDate),
+            DueDate: dueDate,
             DueTime: JsonArgumentParser.ParseTimeOnly(el, DueTime),
             DueEndTime: JsonArgumentParser.ParseTimeOnly(el, "due_end_time"),
-            IsGeneral: JsonArgumentParser.GetOptionalBool(el, "is_general") ?? false,
+            IsGeneral: isGeneral,
             EndDate: JsonArgumentParser.ParseDateOnly(el, EndDate),
             IsFlexible: JsonArgumentParser.GetOptionalBool(el, IsFlexible) ?? false,
             ChecklistItems: JsonArgumentParser.ParseChecklistItems(el),
@@ -364,7 +369,7 @@ public partial class BulkCreateHabitsTool(
             RepeatReminder: RepeatReminderToolArguments.Parse(el),
             Tags: JsonArgumentParser.ParseStringArray(el, TagNames),
             SlipAlertEnabled: JsonArgumentParser.GetOptionalBool(el, "slip_alert_enabled") ?? false,
-            StartDate: JsonArgumentParser.ParseDateOnly(el, StartDate))
+            StartDate: startDate)
         { InheritParentFrequency = !oneTime };
     }
 
@@ -425,7 +430,7 @@ public partial class BulkCreateHabitsTool(
             }
         };
 
-        properties["start_date"] = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. Also set due_date to the requested first date so it is visible in the approval preview." };
+        properties["start_date"] = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. On a one-time task it sets the due date. Also set due_date to the requested first date so it is visible in the approval preview." };
         properties["placement"] = new
         {
             type = JsonSchemaTypes.String,

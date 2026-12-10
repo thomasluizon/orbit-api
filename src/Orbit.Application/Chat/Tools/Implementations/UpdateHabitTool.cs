@@ -30,7 +30,7 @@ public class UpdateHabitTool(
         {
             clear_fields = OptionalToolArguments.ClearFieldsSchema(OptionalToolArguments.HabitClearFields),
             habit_id = new { type = JsonSchemaTypes.String },
-            start_date = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor." },
+            start_date = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. On a one-time task it sets the due date." },
             parent_habit_id = new { type = JsonSchemaTypes.String, description = "Existing parent ID." },
             clear_parent = new { type = JsonSchemaTypes.Boolean },
             tag_ids = new { type = JsonSchemaTypes.Array, items = new { type = JsonSchemaTypes.String } },

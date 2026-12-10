@@ -114,6 +114,33 @@ public static class SharedHabitRules
             .WithCopy(ValidationErrorCodes.DaysDailyOnly);
     }
 
+    /// <summary>
+    /// A start date anchors a recurrence. A one-time task has a due date instead, so the error names the field to use.
+    /// </summary>
+    public static void AddStartDateRules<T>(
+        AbstractValidator<T> validator,
+        System.Linq.Expressions.Expression<Func<T, DateOnly?>> startDateExpr,
+        Func<T, DateOnly?> dueDate,
+        Func<T, bool> isGeneral,
+        Func<T, Domain.Enums.FrequencyUnit?> freqUnit)
+    {
+        validator.RuleFor(startDateExpr)
+            .Must(date => date != DateOnly.MinValue)
+            .WithCopy(ValidationErrorCodes.CalendarDateValid);
+        validator.RuleFor(startDateExpr)
+            .Must((command, date) => !date.HasValue || !isGeneral(command))
+            .WithCopy(ValidationErrorCodes.StartDateGeneralHabit);
+
+        bool IsOneTimeStart(T command, DateOnly? date) => date.HasValue && !isGeneral(command) && !freqUnit(command).HasValue;
+        bool Conflicts(T command, DateOnly? date) => dueDate(command) is { } due && due != date;
+        validator.RuleFor(startDateExpr)
+            .Must((command, date) => !IsOneTimeStart(command, date) || !Conflicts(command, date))
+            .WithCopy(ValidationErrorCodes.StartDateDueDateConflict);
+        validator.RuleFor(startDateExpr)
+            .Must((command, date) => !IsOneTimeStart(command, date) || Conflicts(command, date))
+            .WithCopy(ValidationErrorCodes.StartDateOneTimeTask);
+    }
+
     public static void AddOneTimeTaskEndDateRules<T>(
         AbstractValidator<T> validator,
         System.Linq.Expressions.Expression<Func<T, DateOnly?>> endDateExpr,

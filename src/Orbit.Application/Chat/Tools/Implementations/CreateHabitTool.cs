@@ -184,7 +184,10 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
         var frequencyUnit = parsedFrequency.Value;
         int? frequencyQuantity = JsonArgumentParser.GetOptionalInt(args, "frequency_quantity")
             ?? (frequencyUnit is not null ? 1 : null);
-        var dueDate = JsonArgumentParser.ParseDateOnly(args, DueDate);
+        var isGeneral = JsonArgumentParser.GetOptionalBool(args, "is_general") ?? false;
+        var (startDate, dueDate) = frequencyUnit is null && !isGeneral
+            ? OneTimeStartDate.Fold(JsonArgumentParser.ParseDateOnly(args, StartDate), JsonArgumentParser.ParseDateOnly(args, DueDate))
+            : (JsonArgumentParser.ParseDateOnly(args, StartDate), JsonArgumentParser.ParseDateOnly(args, DueDate));
         var days = JsonArgumentParser.ParseDays(args);
         var intervalWeeks = JsonArgumentParser.GetOptionalInt(args, "interval_weeks");
         var monthDays = JsonArgumentParser.ParseIntArray(args, MonthDays);
@@ -203,14 +206,14 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
         var reminderTimes = JsonArgumentParser.ParseIntArray(args, "reminder_times");
         var scheduledReminders = JsonArgumentParser.ParseScheduledReminders(args);
 
-        var schedule = LegacyHabitSchedule.Resolve(JsonArgumentParser.GetOptionalBool(args, "is_general") ?? false, isFlexible,
+        var schedule = LegacyHabitSchedule.Resolve(isGeneral, isFlexible,
             frequencyUnit, frequencyQuantity, isBadHabit, days, intervalWeeks);
         if (schedule.IsFailure)
             return schedule.PropagateError<HabitCreateParams>();
 
         return Domain.Common.Result.Success(new HabitCreateParams(schedule.Value,
             userId, title, frequencyUnit, frequencyQuantity,
-            HabitScheduleService.InitialDueDate(today, dueDate, JsonArgumentParser.ParseDateOnly(args, StartDate), days),
+            HabitScheduleService.InitialDueDate(today, dueDate, startDate, days),
             JsonArgumentParser.GetOptionalString(args, "description"),
             Days: days,
             IsBadHabit: isBadHabit,
@@ -226,7 +229,7 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
             IntervalWeeks: intervalWeeks,
             RelativeReminders: JsonArgumentParser.ParseRelativeReminders(args),
             RepeatReminder: RepeatReminderToolArguments.Parse(args),
-            StartDate: JsonArgumentParser.ParseDateOnly(args, StartDate),
+            StartDate: startDate,
             MonthDays: monthDays));
     }
 
