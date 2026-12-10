@@ -59,6 +59,8 @@ Render provider v1.9.1 always sends `MaintenanceMode` in the web service update 
 
 `render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
 
+A repository transfer changes `<GHCR_OWNER>`. Before each deploy, both API release jobs read `imagePath` of the service. When it names `orbit-api` of another owner, the job sets the pushed image with [`PATCH /v1/services/{serviceId}`](https://api-docs.render.com/reference/update-service). GHCR [creates a new package as private](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), so make the new package public before the release.
+
 The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/<GHCR_OWNER>/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
 
 ## Production API image source
@@ -143,8 +145,8 @@ Run `terraform -chdir=infra init -backend=false -input=false`, then `npm test --
 Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at exactly the selected SHA. A pull request run, a run for another branch, and a run for another SHA do not qualify. A commit that a bot merged can have no push CI. In that case, confirm that `main` still points to the commit and dispatch both workflows:
 
 ```sh
-gh workflow run test.yml --ref main --repo thomasluizon/orbit-api
-gh workflow run guards.yml --ref main --repo thomasluizon/orbit-api
+gh workflow run test.yml --ref main --repo orbit-habits/orbit-api
+gh workflow run guards.yml --ref main --repo orbit-habits/orbit-api
 ```
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.
