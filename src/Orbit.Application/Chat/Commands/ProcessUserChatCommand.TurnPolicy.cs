@@ -299,12 +299,20 @@ public partial class ProcessUserChatCommandHandler
             string.Join(Environment.NewLine, dynamicContext, "Supported ask forms: " + SupportedAskForms(request));
 
         public override string ToolDescription(IAiTool tool) =>
-            tool is AskTool ? AskTool.ChangePlanDescription : ChatToolDescription(tool);
+            tool is AskTool ? AskTool.ChangePlanDescription : ChangePlanToolDescriptions.For(tool, ChatToolDescription(tool));
 
-        public override object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition) =>
-            tool is AskTool ask
-                ? DecorateChatToolSchema(ask, ask.GetChangePlanParameterSchema(), client, composition)
-                : ChatToolSchema(tool, client, composition);
+        public override object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition)
+        {
+            if (tool is AskTool ask)
+                return DecorateChatToolSchema(ask, ask.GetChangePlanParameterSchema(), client, composition);
+            var schema = ChatToolSchema(tool, client, composition);
+            if (tool.Name != "query_habits")
+                return schema;
+            var node = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(schema))!;
+            if (node["properties"]?["for_selection"] is System.Text.Json.Nodes.JsonObject selection)
+                selection["description"] = ChangePlanToolDescriptions.ForSelection;
+            return node;
+        }
 
         public override string? Instruction(string text) => null;
 
