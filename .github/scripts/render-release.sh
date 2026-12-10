@@ -43,10 +43,35 @@ verify_image_source() (
   fi
 )
 
+# WHY: Render deploys only from the image repository that the service holds, and a repository transfer changes the owner:
+# https://api-docs.render.com/reference/create-deploy. An update of that source starts no deploy:
+# https://api-docs.render.com/reference/update-service
+render_follow_image_owner() (
+  set -euo pipefail
+  image_url=$1
+  pushed=${image_url%@*}
+  service_url="https://api.render.com/v1/services/$RENDER_SERVICE_ID"
+  service=$(render_request GET "$service_url")
+  configured=$(jq -r '.imagePath // ""' <<< "$service")
+  configured=${configured%@*}
+  configured=${configured%:*}
+  if [ "$configured" = "$pushed" ] || [[ ! "$configured" =~ ^ghcr\.io/[a-z0-9-]+/orbit-api$ ]]; then
+    exit 0
+  fi
+  echo "::notice::Render service $RENDER_SERVICE_ID pulls $configured; switching it to $pushed"
+  payload=$(jq -c --arg image "$image_url" '{image: ({ownerId, imagePath: $image}
+    + (if .registryCredential then {registryCredentialId: .registryCredential.id} else {} end))}' <<< "$service")
+  if ! render_request PATCH "$service_url" --header 'Content-Type: application/json' --data "$payload" > /dev/null; then
+    echo "::error::Render refused the image source $pushed. Render needs a public package or a registry credential that can pull it"
+    exit 1
+  fi
+)
+
 render_deploy() (
   set -euo pipefail
   service_name=$1
   image_url="ghcr.io/${IMAGE_OWNER:?IMAGE_OWNER must hold the lowercase repository owner}/orbit-api@$IMAGE_DIGEST"
+  render_follow_image_owner "$image_url"
   payload=$(jq -cn --arg image "$image_url" '{imageUrl: $image}')
   response_file=$(mktemp)
   trap 'rm -f "$response_file"' EXIT
