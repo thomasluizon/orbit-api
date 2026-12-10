@@ -104,9 +104,8 @@ test('plan role grants only reads with one state object and bounded provider dep
   assert.match(role, /assume_role_policy = data.aws_iam_policy_document.staging_reseed_trust.json/)
   const subjects = oidc.match(/githubusercontent\.com:sub"\s*values\s*=\s*\[([^\]]*)\]/)[1].match(/"[^"]+"/g).map(value => value.slice(1, -1))
   assert.deepEqual(subjects, [
-    'repo:thomasluizon/orbit-api:environment:render-operations',
     'repo:orbit-habits@362779983/orbit-api@1151866757:environment:render-operations',
-  ], 'A transfer after 2026-07-15 moves the repository to the immutable subject with the owner ID and the repository ID')
+  ], 'The role trusts only the immutable subject with the owner ID and the repository ID')
   assert.match(role, /actions\s*=\s*\["s3:GetObject"\]\s*resources\s*=\s*\["arn:aws:s3:::orbit-terraform-state-713285551626\/render\/terraform.tfstate"\]/)
   assert.doesNotMatch(role, /:(?:Put|Delete|Create|Update|Send|Tag|Untag|Attach|Detach|AssumeRole)\w*"/)
   assert.match(role, /kms:ViaService/)

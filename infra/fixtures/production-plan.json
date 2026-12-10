@@ -75,7 +75,7 @@
             "docker": null,
             "image": {
               "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "image_url": "ghcr.io/thomasluizon/orbit-api",
+              "image_url": "ghcr.io/orbit-habits/orbit-api",
               "registry_credential_id": null,
               "tag": "3yq210gz"
             },
