@@ -121,7 +121,8 @@ public record ChatAiDependencies(
     IAiIntentService IntentService,
     AiToolRegistry ToolRegistry,
     ISystemPromptBuilder PromptBuilder,
-    IAgentCatalogService CatalogService);
+    IAgentCatalogService CatalogService,
+    ChangeDeclarationShape ChangeShape = ChangeDeclarationShape.Kinds);
 
 /// <summary>
 /// Groups data repository dependencies to reduce constructor parameter count (S107).
