@@ -49,7 +49,7 @@ public sealed partial class ProviderToolControlOrderTests
         SchemaStringLength(schema.RootElement).Should().Be(15);
     }
 
-    private static int SchemaStringLength(JsonElement schema)
+    internal static int SchemaStringLength(JsonElement schema)
     {
         if (schema.ValueKind == JsonValueKind.Array) return schema.EnumerateArray().Sum(SchemaStringLength);
         if (schema.ValueKind != JsonValueKind.Object) return 0;
