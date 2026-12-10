@@ -10,4 +10,8 @@ internal static class OneTimeStartDate
         startDate is { } start && start != DateOnly.MinValue && (dueDate is null || dueDate == start)
             ? (null, start)
             : (startDate, dueDate);
+
+    /// <summary>The start date to store once the schedule is known, because a child can take a one-time schedule from its parent.</summary>
+    public static DateOnly? Stored(Domain.Enums.HabitSchedule schedule, DateOnly? startDate, DateOnly? dueDate) =>
+        schedule == Domain.Enums.HabitSchedule.OneTime ? Fold(startDate, dueDate).StartDate : startDate;
 }

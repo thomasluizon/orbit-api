@@ -121,7 +121,7 @@ internal static class BulkHabitSubtree
             Days: days,
             IsBadHabit: item.IsBadHabit,
             SlipAlertEnabled: item.SlipAlertEnabled,
-            StartDate: item.StartDate,
+            StartDate: Services.OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate),
             DueTime: item.DueTime,
             DueEndTime: item.DueEndTime,
             ReminderEnabled: item.ReminderEnabled,

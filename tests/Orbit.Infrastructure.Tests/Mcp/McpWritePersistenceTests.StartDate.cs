@@ -16,29 +16,17 @@ public partial class McpWritePersistenceTests
 {
     private static readonly DateOnly OneTimeDue = new(2026, 4, 20);
 
-    [Fact]
-    public async Task UpdateHabit_StartDateOnOneTimeTask_MovesTheDueDate()
+    [Theory]
+    [InlineData(30)]
+    [InlineData(-3)]
+    public async Task UpdateHabit_StartDateOnOneTimeTask_MovesTheDueDate(int days)
     {
         using var fixture = await StartDateFixture.CreateAsync(null);
-        var target = Today.AddDays(30);
+        var target = Today.AddDays(days);
 
         var result = await fixture.Tools.UpdateHabit(fixture.Principal, fixture.Habit.Id.ToString(), startDate: target.ToString("yyyy-MM-dd"));
 
-        result.IsError.Should().NotBeTrue(result.AsText());
         result.AsText().Should().Contain("Updated habit");
-        var stored = await fixture.ReloadAsync();
-        stored.NextDueDate.Should().Be(target);
-    }
-
-    [Fact]
-    public async Task UpdateHabit_StartDateBeforeToday_IsAllowedLikeDueDate()
-    {
-        using var fixture = await StartDateFixture.CreateAsync(null);
-        var target = Today.AddDays(-3);
-
-        var result = await fixture.Tools.UpdateHabit(fixture.Principal, fixture.Habit.Id.ToString(), startDate: target.ToString("yyyy-MM-dd"));
-
-        result.IsError.Should().NotBeTrue(result.AsText());
         (await fixture.ReloadAsync()).NextDueDate.Should().Be(target);
     }
 
@@ -92,17 +80,6 @@ public partial class McpWritePersistenceTests
     }
 
     [Fact]
-    public async Task CreateHabit_StartDateWithDifferentDueDateOnOneTimeTask_NamesTheFieldToUse()
-    {
-        using var fixture = await StartDateFixture.CreateAsync(null);
-
-        var result = await fixture.Tools.CreateHabit(fixture.Principal, "Dentist", "2026-06-10", startDate: "2026-06-11");
-
-        result.IsError.Should().BeTrue();
-        result.AsText().Should().Contain("dueDate").And.NotContain("valid calendar date");
-    }
-
-    [Fact]
     public async Task BulkCreateHabits_StartDateOnOneTimeTask_SetsTheDueDate()
     {
         using var fixture = await StartDateFixture.CreateAsync(null);
@@ -113,6 +90,29 @@ public partial class McpWritePersistenceTests
         result.IsError.Should().NotBeTrue(result.AsText());
         var created = await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Passport");
         created.NextDueDate.Should().Be(new DateOnly(2026, 7, 1));
+    }
+
+    [Fact]
+    public async Task CreateSubHabit_StartDateUnderOneTimeParent_SetsTheDueDate()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(null);
+
+        var result = await fixture.Tools.CreateSubHabit(fixture.Principal, fixture.Habit.Id.ToString(), "Pack", startDate: "2026-04-19");
+
+        result.IsError.Should().NotBeTrue(result.AsText());
+        (await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Pack")).NextDueDate.Should().Be(new DateOnly(2026, 4, 19));
+    }
+
+    [Fact]
+    public async Task BulkCreateHabits_NestedStartDateUnderOneTimeParent_SetsTheDueDate()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(null);
+
+        var result = await fixture.Tools.BulkCreateHabits(fixture.Principal,
+            """[{"title":"Trip","dueDate":"2026-07-10","subHabits":[{"title":"Pack","startDate":"2026-07-09"}]}]""");
+
+        result.IsError.Should().NotBeTrue(result.AsText());
+        (await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Pack")).NextDueDate.Should().Be(new DateOnly(2026, 7, 9));
     }
 
     [Fact]

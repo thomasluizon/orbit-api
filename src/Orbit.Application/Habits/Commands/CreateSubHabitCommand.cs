@@ -159,7 +159,7 @@ public class CreateSubHabitCommandHandler(
             RepeatReminder: opts.RepeatReminder,
             Position: position,
             IntervalWeeks: intervalWeeks,
-            StartDate: request.StartDate,
+            StartDate: OneTimeStartDate.Stored(schedule.Value, request.StartDate, request.DueDate),
             MonthDays: monthDays));
 
     }
