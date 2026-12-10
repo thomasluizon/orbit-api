@@ -84,6 +84,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test .github/scripts/changed-inputs.test.mjs
 
+      - name: Pullfrog release pin tests
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/pullfrog-pin.test.mjs
+
       - name: OpenAPI publication guard tests
         if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s .github/scripts -p 'test_openapi_artifacts.py'
