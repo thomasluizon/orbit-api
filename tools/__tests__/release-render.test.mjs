@@ -140,12 +140,26 @@ for (const environment of ["staging", "production"]) {
 }
 
 test(`${job}: a refused image source stops before the deploy and names the package access`, t => {
-  const result = replay(t, job, { service: [renderService(previousImage)], patch: [response({}, 400)] })
+  const result = replay(t, job, { service: [renderService(previousImage)], patch: [response({ message: "unable to fetch image\r\ndenied" }, 400)] })
   assert.notEqual(result.status, 0)
   assert.equal(result.counts.patch, 1)
   assert.equal(result.counts.post ?? 0, 0)
   assert.match(result.stdout, /refused the image source ghcr\.io\/example-owner\/orbit-api\..*public package or a registry credential/)
+  assert.match(result.stderr, /Render PATCH \S+ answered HTTP 400: unable to fetch image denied\n/)
 })
+
+for (const [name, entry, reported] of [
+  ["a rejected image", response({ message: "unable to fetch image" }, 400), /Render rejected imageUrl: unable to fetch image\. /],
+  ["a refused request", response({ message: "unauthorized" }, 401), /Render answered HTTP 401: unauthorized; /],
+  ["a body with no message", response({}, 400), /Render rejected imageUrl: no message\. /],
+  ["a body that is not JSON", response("<html>", 503), /Render answered HTTP 503: no message; /],
+]) {
+  test(`${job}: ${name} reports the reason that Render gives`, t => {
+    const result = replay(t, job, { post: [entry] })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stdout, reported)
+  })
+}
 
 for (const imagePath of [undefined, "docker.io/library/nginx:latest", "ghcr.io/previous-owner/orbit-web"]) {
   test(`${job}: the release never replaces the source ${imagePath ?? "of a Git-backed service"}`, t => {
