@@ -283,7 +283,7 @@ public partial class ProcessUserChatCommandHandler
         ? call with
         {
             Args = OptionalToolArguments.OmitOptionalNulls(
-            tool.IsReadOnly ? TerminalReadDirective.ExecutionArguments(ProactiveProposal.ForModelCall(call.Args)) : TerminalWriteDirective.ExecutionArguments(ProactiveProposal.ForModelCall(call.Args)), tool.GetParameterSchema())
+            tool.IsReadOnly ? TerminalReadDirective.ExecutionArguments(ProactiveProposal.ForModelCall(call.Args)) : TerminalReadDirective.ExecutionArguments(TerminalWriteDirective.ExecutionArguments(ProactiveProposal.ForModelCall(call.Args)), ChangeDeclarations.PlanTitleArgument), tool.GetParameterSchema())
         }
         : call;
 

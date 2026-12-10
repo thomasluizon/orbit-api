@@ -296,6 +296,14 @@ public partial class ProcessUserChatCommandHandler
     {
         public override bool ChangePlan => true;
 
+        public override string TurnInstruction(ProcessUserChatCommandHandler handler) => ChangeDeclarations.Instruction;
+
+        public override string WithTerminalDirective(string systemPrompt) => systemPrompt;
+
+        public override List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context) =>
+            ChangeListDeclarations(availableTools, request, context);
+
         public override (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request) => null;
 
         public override Task<Result<ChatResponse>?> RouteMessageAsync(
