@@ -144,7 +144,7 @@ Run `terraform -chdir=infra init -backend=false -input=false`, then `npm test --
 
 ## API release admission
 
-Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at exactly the selected SHA. A pull request run, a run for another branch, and a run for another SHA do not qualify. A commit that a bot merged can have no push CI. In that case, confirm that `main` still points to the commit and dispatch both workflows:
+Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at exactly the selected SHA. A pull request run, a run for another branch, and a run for another SHA do not qualify. When a qualifying run is still queued or in progress, admission waits for it, up to 30 minutes, and it fails at once for a run that ended without success. A commit that a bot merged can have no push CI. In that case, confirm that `main` still points to the commit and dispatch both workflows:
 
 ```sh
 gh workflow run test.yml --ref main --repo orbit-habits/orbit-api
