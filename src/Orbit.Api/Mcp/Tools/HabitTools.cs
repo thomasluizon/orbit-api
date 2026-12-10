@@ -218,7 +218,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description("End date in YYYY-MM-DD format. Omit to keep it; null clears it.")] string? endDate = "",
         [Description(ChecklistItemsDescription + ". Replaces the list. Omit to keep it; an empty array clears it.")] string? checklistItems = null,
         [Description(DaysDescription + ". Omit to keep them.")] string[]? days = null,
-        [Description(StartDateDescription + ". Omit to keep it.")] string? startDate = null,
+        [Description(StartDateDescription + " Omit to keep it.")] string? startDate = null,
         [Description("Whether this is a bad habit to avoid")] bool? isBadHabit = null,
         [Description("Whether this is a flexible frequency habit")] bool? isFlexible = null,
         CancellationToken cancellationToken = default)
