@@ -190,7 +190,8 @@ jobs:
             --header 'Content-Type: application/json' --data "$payload" \
             "https://api.render.com/v1/services/${TF_VAR_staging_api_service_id}/deploys")"
           if [[ "$status" != 201 ]]; then
-            echo "Render image deploy request answered HTTP ${status}; check service deploys before rerunning" >&2
+            reason="$(jq --raw-output '.message // empty | gsub("[\r\n]+"; " ")' "$response" 2>/dev/null || true)"
+            echo "Render image deploy request answered HTTP ${status}: ${reason:-no message}; check service deploys before rerunning" >&2
             exit 1
           fi
           deploy_id="$(jq --exit-status --raw-output --arg image "$image_url" \

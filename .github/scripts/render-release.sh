@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 
+# WHY: Render gives the reason of a refusal in the message field of the error body:
+# https://api-docs.render.com/reference/create-deploy
+render_reason() (
+  reason=$(jq -r '.message // empty | gsub("[\r\n]+"; " ")' "$1" 2>/dev/null) || reason=''
+  echo "${reason:-no message}"
+)
+
 render_request() (
   set -euo pipefail
   local method=$1 url=$2 response_file http_status attempt
@@ -27,7 +34,7 @@ render_request() (
     esac
     break
   done
-  echo "::error::Render $method $url answered HTTP $http_status" >&2
+  echo "::error::Render $method $url answered HTTP $http_status: $(render_reason "$response_file")" >&2
   return 22
 )
 
@@ -89,10 +96,10 @@ render_deploy() (
       echo '::error::Render queued the deploy without a deploy ID; rerun once the service is idle'
       exit 1 ;;
     400)
-      echo "::error::Render rejected imageUrl. If $service_name is not image-backed yet, the coordinator must switch its source to the published GHCR image through the Render API, refresh Terraform state, then rerun"
+      echo "::error::Render rejected imageUrl: $(render_reason "$response_file"). If $service_name is not image-backed yet, the coordinator must switch its source to the published GHCR image through the Render API, refresh Terraform state, then rerun"
       exit 1 ;;
     *)
-      echo "::error::Render answered HTTP $http_status; check service deploys before rerunning"
+      echo "::error::Render answered HTTP $http_status: $(render_reason "$response_file"); check service deploys before rerunning"
       exit 1 ;;
   esac
   if ! deploy_id=$(jq -er --arg image "$image_url" \

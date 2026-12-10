@@ -69,6 +69,13 @@ test("reseed rejects a mutable image or missing live image before posting", t =>
   }
 })
 
+test("reseed reports the reason that Render gives for a refused deploy", t => {
+  const refused = replay(t, { http: 400, post: { message: "unable to fetch image" } })
+  assert.match(refused.stderr, /answered HTTP 400: unable to fetch image; /)
+  const silent = replay(t, { http: 503, post: {} })
+  assert.match(silent.stderr, /answered HTTP 503: no message; /)
+})
+
 test("reseed rejects queued requests and mismatched image responses without polling", t => {
   for (const options of [{ http: 202 }, { http: 400 }, { http: 503 },
     { post: { ...deploy, image: { ref: image + "wrong" } } }, { post: { image: { ref: image } } }]) {
