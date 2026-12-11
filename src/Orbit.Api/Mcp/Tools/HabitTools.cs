@@ -277,7 +277,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
             arguments[field.Key] = field.Value;
     }
 
-    [McpServerTool(Name = "delete_habit"), Description("Delete a habit by ID.")]
+    [McpServerTool(Name = "delete_habit", Destructive = true), Description("Delete a habit by ID." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteHabit(
         ClaimsPrincipal user,
         [Description(HabitIdDescription)] string habitId,
@@ -606,7 +606,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_create_habits"), Description("Create multiple habits at once. Each habit can have sub-habits.")]
+    [McpServerTool(Name = "bulk_create_habits"), Description("Create multiple habits at once. Each habit can have sub-habits." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkCreateHabits(
         ClaimsPrincipal user,
         [Description("JSON array of habit objects. Each with: title (required), description, emoji, frequencyUnit (Day/Week/Month/Year), frequencyQuantity, isBadHabit, dueDate (YYYY-MM-DD), dueTime (HH:mm), dueEndTime (HH:mm), startDate and endDate (YYYY-MM-DD), days (weekday names), intervalWeeks, monthDays, slipAlertEnabled, isGeneral, isFlexible, reminderEnabled, reminderTimes (minutes before dueTime), relativeReminders (array of minutes_before, or when and time), scheduledReminders (array of when day_before/same_day and time HH:mm), repeatReminder (object with interval_minutes and optional active_start, active_end, start_at_utc), checklistItems (array of text and is_checked), subHabits (array of habit objects). An unknown key fails the call. Without reminderEnabled, a reminder turns reminders on.")] string habitsJson,
@@ -644,7 +644,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_delete_habits"), Description("Delete multiple habits at once.")]
+    [McpServerTool(Name = "bulk_delete_habits", Destructive = true), Description("Delete multiple habits at once." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> BulkDeleteHabits(
         ClaimsPrincipal user,
         [Description("Comma-separated habit IDs (GUIDs). Omit when filterJson is provided.")] string? habitIds = null,
@@ -669,7 +669,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_update_habits"), Description("Update the full server-side set of habits matching a JSON filter in one operation.")]
+    [McpServerTool(Name = "bulk_update_habits"), Description("Update the full server-side set of habits matching a JSON filter in one operation." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkUpdateHabits(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
@@ -694,7 +694,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_update_habit_emojis"), Description("Update emojis for the full server-side set matching a filter. Use has_emoji=false for without an icon / sem ícone. Inference preserves existing icons unless replaceExisting=true was explicitly requested. Infer from each title in bounded AI batches, apply an explicit emoji, or pass null to clear. Returns applied_count, total_matched and partial.")]
+    [McpServerTool(Name = "bulk_update_habit_emojis"), Description("Update emojis for the full server-side set matching a filter. Use has_emoji=false for without an icon / sem ícone. Inference preserves existing icons unless replaceExisting=true was explicitly requested. Infer from each title in bounded AI batches, apply an explicit emoji, or pass null to clear. Returns applied_count, total_matched and partial." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkUpdateHabitEmojis(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
@@ -727,7 +727,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_reschedule_habits"), Description("Reschedule the full server-side set of habits matching a JSON filter in one operation.")]
+    [McpServerTool(Name = "bulk_reschedule_habits"), Description("Reschedule the full server-side set of habits matching a JSON filter in one operation." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkRescheduleHabits(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
@@ -751,7 +751,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_log_habits"), Description("Log multiple habits as completed at once.")]
+    [McpServerTool(Name = "bulk_log_habits"), Description("Log multiple habits as completed at once." + McpConfirmation.ConditionalFlow)]
     public Task<CallToolResult> BulkLogHabits(
         ClaimsPrincipal user,
         [Description("Comma-separated habit IDs (GUIDs). Omit when filterJson is provided.")] string? habitIds = null,
@@ -759,7 +759,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description("Optional JSON server-side filter used instead of habitIds")] string? filterJson = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2, needed only when the server returns a pending confirmation.")] string? confirmationToken = null,
         CancellationToken cancellationToken = default) => ExecuteBulkHabitOperationAsync(user, "bulk_log_habits", habitIds, date, filterJson, confirmationToken, cancellationToken);
-    [McpServerTool(Name = "bulk_skip_habits"), Description("Skip multiple habits at once.")]
+    [McpServerTool(Name = "bulk_skip_habits"), Description("Skip multiple habits at once." + McpConfirmation.ConditionalFlow)]
     public Task<CallToolResult> BulkSkipHabits(
         ClaimsPrincipal user,
         [Description("Comma-separated habit IDs (GUIDs). Omit when filterJson is provided.")] string? habitIds = null,

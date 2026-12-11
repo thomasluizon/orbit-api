@@ -23,7 +23,7 @@ public class RecordPageTools(IMediator mediator, McpExecutorBridge executorBridg
     [McpServerTool(Name = "get_template_page"), Description("Get the next page of checklist template records.")]
     public Task<CallToolResult> GetTemplatePage(ClaimsPrincipal user, [Description("Cursor from a template record card")] string cursor,
         CancellationToken cancellationToken = default) => GetPage(user, "templates", cursor, cancellationToken);
-    [McpServerTool(Name = "get_api_key_page"), Description("Get the next page of API key metadata. Requires Pro subscription and step-up when enabled.")]
+    [McpServerTool(Name = "get_api_key_page"), Description("Get the next page of API key metadata. Requires Pro subscription and step-up when enabled." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> GetApiKeyPage(ClaimsPrincipal user,
         [Description("Cursor from an API key record card")] string cursor,
         [Description("Confirmation token from verify_step_up_agent_operation_v2, required only while API-key step-up is switched on")] string? confirmationToken = null,

@@ -86,7 +86,7 @@ public class SubscriptionTools(IGenericRepository<User> userRepository, IPayGate
         }
     }
 
-    [McpServerTool(Name = "manage_subscription"), Description("Manage the user's subscription: create a checkout session or open the billing portal.")]
+    [McpServerTool(Name = "manage_subscription"), Description("Manage the user's subscription: create a checkout session or open the billing portal." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> ManageSubscription(
         ClaimsPrincipal user,
         [Description("Action to perform: create_checkout or create_portal")] string action,

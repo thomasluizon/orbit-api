@@ -9,7 +9,7 @@ namespace Orbit.Api.Mcp.Tools;
 [McpServerToolType]
 public class AccountTools(McpExecutorBridge executorBridge)
 {
-    [McpServerTool(Name = "manage_account"), Description("Manage the user's account: reset the account, request an account-deletion code, or confirm account deletion with a code.")]
+    [McpServerTool(Name = "manage_account", Destructive = true), Description("Manage the user's account: reset the account, request an account-deletion code, or confirm account deletion with a code." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> ManageAccount(
         ClaimsPrincipal user,
         [Description("Action to perform: reset_account, request_deletion, or confirm_deletion")] string action,

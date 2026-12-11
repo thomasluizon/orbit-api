@@ -36,7 +36,7 @@ public class ProfileTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "set_name"), Description("Set the user's display name.")]
+    [McpServerTool(Name = "set_name"), Description("Set the user's display name." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> SetName(
         ClaimsPrincipal user,
         [Description("Display name")] string name,
