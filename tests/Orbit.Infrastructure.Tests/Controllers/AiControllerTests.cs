@@ -50,7 +50,7 @@ public class AiControllerTests
                 _changePreviewer,
                 Substitute.For<IValidator<RevisePendingOperationRequest>>(),
                 new AiToolRegistry([])),
-            _resolveClarificationValidator);
+            _resolveClarificationValidator, SameTitleDetailWriters.NoHabits());
 
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
         var identity = new ClaimsIdentity(claims, "Test");
@@ -361,6 +361,9 @@ public class AiControllerTests
         var (controller, id) = await SetupBulkCreateAsync(
             """{"habits":[{"title":"Valid","frequency_unit":"Day","frequency_quantity":1}]}""",
             hasFingerprint);
+        _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentExecuteOperationResponse(new AgentOperationResult("bulk_create_habits", "bulk_create_habits",
+                AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.Succeeded)));
 
         var confirmation = await controller.ConfirmPendingOperation(id, CancellationToken.None);
         var execution = await controller.ExecutePendingOperation(id,
@@ -376,7 +379,8 @@ public class AiControllerTests
         execution.Should().BeOfType<OkObjectResult>();
         _pendingOperationStore.Received(1).Confirm(UserId, id);
         await _operationExecutor.Received(1).ExecuteAsync(
-            Arg.Is<AgentExecuteOperationRequest>(request => request.OperationId == "bulk_create_habits"),
+            Arg.Is<AgentExecuteOperationRequest>(request => request.OperationId == "bulk_create_habits"
+                && request.RequiresConfirmedOperation),
             Arg.Any<CancellationToken>());
     }
 
@@ -399,7 +403,7 @@ public class AiControllerTests
             _stepUpService, _auditService, _operationExecutor,
             new PendingOperationRevisionService(_pendingOperationStore, previewer,
                 Substitute.For<IValidator<RevisePendingOperationRequest>>(), new AiToolRegistry([])),
-            _resolveClarificationValidator)
+            _resolveClarificationValidator, SameTitleDetailWriters.NoHabits())
         {
             ControllerContext = _controller.ControllerContext
         };
@@ -627,7 +631,7 @@ public class AiControllerTests
             _stepUpService, _auditService, _operationExecutor,
             new PendingOperationRevisionService(_pendingOperationStore, _changePreviewer,
                 Substitute.For<IValidator<RevisePendingOperationRequest>>(), new AiToolRegistry([])),
-            _resolveClarificationValidator, parentOffers: parentOffers)
+            _resolveClarificationValidator, SameTitleDetailWriters.NoHabits(), parentOffers: parentOffers)
         {
             ControllerContext = _controller.ControllerContext
         };

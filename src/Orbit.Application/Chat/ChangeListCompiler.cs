@@ -111,7 +111,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         foreach (var result in results.Where(result => result.Preview is not null))
         {
             var stored = store.GetExecution(userId, result.Preview!.Id);
-            if (stored is not null && await AiToolAtomicity.SupportsAsync(registry.GetTool(stored.OperationId), userId, stored.Arguments, ct))
+            if (stored is not null && AiToolAtomicity.Supports(registry.GetTool(stored.OperationId), stored.Arguments))
                 atomic.Add(result);
             else
                 separate.Add(result);
