@@ -120,7 +120,7 @@ test('image paths take the owner from ghcr_owner and the plan passes GHCR_OWNER 
     for (const path of paths) assert.match(path, /^ghcr\.io\/\$\{var\.ghcr_owner\}\/orbit-(api|web)$/, file)
   }
   const variables = readFileSync(new URL('./variables.tf', import.meta.url), 'utf8')
-  assert.match(variables, /variable "ghcr_owner" \{[^}]*default\s*=\s*"thomasluizon"/)
+  assert.match(variables, /variable "ghcr_owner" \{[^}]*default\s*=\s*"orbit-habits"/)
   assert.match(workflow, /GHCR_OWNER: \$\{\{ vars\.GHCR_OWNER \}\}/)
   assert.match(workflow, /if \[ -n "\$GHCR_OWNER" \]; then export TF_VAR_ghcr_owner="\$\{GHCR_OWNER,,\}"; fi/)
 })
