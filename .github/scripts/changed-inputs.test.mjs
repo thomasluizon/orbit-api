@@ -138,7 +138,7 @@ test('an unknown group fails instead of skipping work', () => {
   assert.match(result.stderr, /unknown input group: everything/)
 })
 
-/** orbit-drive sends a barrier failure to the owner by its step name: https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs */
+/** orbit-drive sends a barrier failure to the owner by its step name: https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs */
 test('Unit Tests runs the migration guards on a pull request, with the deployment barriers after the build', () => {
   const workflow = readFileSync(new URL('../workflows/test.yml', import.meta.url), 'utf8')
   const job = workflow.split('\n    name: Unit Tests\n')[1].split(/^ {2}[\w-]+:$/m)[0]
@@ -155,7 +155,7 @@ test('Unit Tests runs the migration guards on a pull request, with the deploymen
   assert.equal(workflow.match(/ORBIT_MIGRATION_GUARD_BASE:/g).length, 1)
 })
 
-/** orbit-drive sends a barrier failure to the owner only on a failed check with this job name and step name: https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs */
+/** orbit-drive sends a barrier failure to the owner only on a failed check with this job name and step name: https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs */
 test('a failed deployment barrier of Unit Tests also fails a check named Guard Migrations', () => {
   const workflow = readFileSync(new URL('../workflows/test.yml', import.meta.url), 'utf8')
   const jobs = workflow.split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:$)/m)
