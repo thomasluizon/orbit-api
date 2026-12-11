@@ -28,6 +28,8 @@ public partial class McpWritePersistenceTests
 
         result.AsText().Should().Contain("Updated habit");
         (await fixture.ReloadAsync()).NextDueDate.Should().Be(target);
+        var read = await fixture.Tools.GetHabit(fixture.Principal, fixture.Habit.Id.ToString());
+        read.AsText().Should().Contain(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Due Date: {target}\n"));
     }
 
     [Fact]
