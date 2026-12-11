@@ -40,11 +40,11 @@ public partial class AgentOperationExecutor
     private async Task<(OperationExecutionContext? Member, string? Error)> PrepareChangeSetMemberAsync(
         OperationExecutionContext execution, AccountChangeSet.Member member, CancellationToken ct)
     {
-        if (!IsCurrentMember(execution, member)) return (null, "stale_preview");
+        if (!IsCurrentMember(execution, member)) return (null, StalePreviewReason);
         var operation = catalogService.GetOperation(member.OperationId);
         var capability = operation is null ? null : catalogService.GetCapability(operation.CapabilityId);
         if (operation is not { IsMutation: true, IsAgentExecutable: true } || capability is null
-            || !await AiToolAtomicity.SupportsAsync(toolRegistry.GetTool(operation.Id), execution.Request.UserId, member.Arguments, ct))
+            || !AiToolAtomicity.Supports(toolRegistry.GetTool(operation.Id), member.Arguments))
             return (null, Orbit.Application.Common.AgentPolicyReasons.UnsupportedByPolicy);
         var ownership = await targetOwnershipService.GetDenialReasonAsync(operation.Id, execution.Request.UserId, member.Arguments, ct);
         if (ownership is not null) return (null, ownership);
@@ -71,7 +71,7 @@ public partial class AgentOperationExecutor
         var current = await changePreviewer.PreviewAsync(userId, member.OperationId, member.Arguments, ct, clientContext);
         if (current.IsFailure || current.Value?.PreviewFingerprint != member.PreviewFingerprint
             || current.Value.Items is not { Count: > 0 } items)
-            return "stale_preview";
+            return StalePreviewReason;
         var error = items.SelectMany(item => item.ValidationErrors ?? []).FirstOrDefault();
         if (error is not null) return error.ErrorCode;
         if (toolRegistry.GetTool(member.OperationId) is not IArgumentCheckTool check) return null;
@@ -85,7 +85,8 @@ public partial class AgentOperationExecutor
         var results = new List<AgentOperationResult>();
         foreach (var member in members)
         {
-            var result = await ExecutePolicyAndToolAsync(member, toolRegistry.GetTool(member.Operation.Id), new OperationPolicyState(), ct);
+            var result = await ExecutePolicyAndToolAsync(member, toolRegistry.GetTool(member.Operation.Id), new OperationPolicyState(), ct,
+                bindsPreparedIntent: false);
             results.Add(result.Operation);
             if (result.Operation.Status != AgentOperationStatus.Succeeded || IsPartialMutation(result.Operation.Payload))
                 return new ToolResult(false, Error: result.Operation.PolicyReason ?? result.Operation.ErrorCode ?? "change_set_failed", Payload: results);

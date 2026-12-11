@@ -123,4 +123,24 @@ public class TurnPolicyTests
         legacy.ForModel(payload).Should().BeSameAs(payload);
         plan.ForModel(payload).Should().BeSameAs(payload);
     }
+
+    /// <summary>
+    /// Each fork of the path is a member of the policy. Until the change list path has its own members, both policies
+    /// give the result that the old path gives.
+    /// </summary>
+    [Fact]
+    public void PathMembers_DifferByPolicyOnly()
+    {
+        var policies = new[]
+        {
+            ProcessUserChatCommandHandler.TurnPolicy.Legacy,
+            ProcessUserChatCommandHandler.TurnPolicy.For([FeatureFlagKeys.AiChangePlan])
+        };
+
+        foreach (var policy in policies)
+        {
+            policy.DefersCreationBesideRead.Should().BeTrue();
+            policy.WithTerminalDirective("system").Should().StartWith("system").And.EndWith(TerminalWriteDirective.Instruction);
+        }
+    }
 }

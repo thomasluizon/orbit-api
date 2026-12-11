@@ -53,7 +53,10 @@ public partial class ProcessUserChatCommandHandler
     /// A turn that ends with a question leaves a refusal to the answer. A plan, feature or policy denial does not withdraw.
     /// </summary>
     private bool LeavesPartOfTheRequest(ToolExecutionAccumulator results, bool failed) =>
-        failed || results.Previews.HoldsChange
+        failed || results.Policy.LeavesPartOfTheRequest(this, results);
+
+    private bool LeavesPartOfTheOldRequest(ToolExecutionAccumulator results) =>
+        results.Previews.HoldsChange
         && (results.OperationResults.Any(operation => IsOwnershipWriteDenial(operation)
                 || operation.Status == AgentOperationStatus.Failed && operation.ErrorCode != ErrorCodes.HabitLimitReached
                 && (operation.Access == "write" || ai.ToolRegistry.GetTool(operation.OperationId) is { IsReadOnly: false }))

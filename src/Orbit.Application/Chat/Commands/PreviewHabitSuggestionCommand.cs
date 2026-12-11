@@ -16,8 +16,8 @@ public sealed record PreviewHabitSuggestionCommand(Guid UserId, HabitSuggestionD
     AgentAuthMethod AuthMethod = AgentAuthMethod.Jwt, IReadOnlyList<string>? GrantedScopes = null,
     bool IsReadOnlyCredential = false) : IRequest<Result<AgentExecuteOperationResponse>>;
 
-public sealed class PreviewHabitSuggestionCommandHandler(HabitSuggestionService suggestions, IAgentOperationExecutor executor)
-    : IRequestHandler<PreviewHabitSuggestionCommand, Result<AgentExecuteOperationResponse>>
+public sealed class PreviewHabitSuggestionCommandHandler(HabitSuggestionService suggestions, IAgentOperationExecutor executor,
+    SameTitleDetailWriter sameTitleDetail) : IRequestHandler<PreviewHabitSuggestionCommand, Result<AgentExecuteOperationResponse>>
 {
     public async Task<Result<AgentExecuteOperationResponse>> Handle(PreviewHabitSuggestionCommand request, CancellationToken ct)
     {
@@ -27,9 +27,15 @@ public sealed class PreviewHabitSuggestionCommandHandler(HabitSuggestionService 
         var result = await executor.ExecuteAsync(new(request.UserId,
             draft.ExistingHabitId.HasValue ? "update_habit" : "create_habit", arguments,
             AgentExecutionSurface.Chat, request.AuthMethod, request.GrantedScopes, request.IsReadOnlyCredential,
-            IncludeChangePreview: true, PreviewOnly: true), ct);
-        return Result.Success(result);
+            IncludeChangePreview: true, PreviewOnly: true, ClientContext: ClientContext(request.Language)), ct);
+        return Result.Success(await sameTitleDetail.WriteAsync(request.UserId, result, ClientContext(request.Language), ct));
     }
+
+    /// <summary>
+    /// The client context of a habit suggestion preview: the request holds a language and no other client context, so
+    /// the preview values follow that language. A suggestion never creates under a parent, so placement never applies.
+    /// </summary>
+    internal static AgentClientContext ClientContext(string language) => new(Locale: language);
 
     internal static JsonElement Arguments(HabitSuggestionDraft draft, Habit? target)
     {
