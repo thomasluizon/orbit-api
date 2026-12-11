@@ -42,6 +42,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<HabitSuggestionService>();
         builder.Services.AddScoped<AccountChangeSetService>();
         builder.Services.AddScoped<ParentResolutionOfferService>();
+        builder.Services.AddScoped<SameTitleDetailWriter>();
         builder.Services.AddScoped<IDateInterpretationService, AiDateInterpretationService>();
         builder.Services.AddScoped<IRetrospectiveService, AiRetrospectiveService>();
         builder.Services.AddScoped<IGoalReviewService, AiGoalReviewService>();
