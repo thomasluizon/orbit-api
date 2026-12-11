@@ -497,7 +497,8 @@ public class AiController(
             HttpContext.User.IsReadOnlyCredential(),
             ConfirmationToken: null,
             HttpContext.TraceIdentifier,
-            IncludeChangePreview: true), cancellationToken);
+            IncludeChangePreview: true,
+            ClientContext: pending.ClientContext), cancellationToken);
 
         await RecordResolveAuditAsync(
             userId,
