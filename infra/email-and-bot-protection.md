@@ -8,6 +8,7 @@
 - [Sender addresses](#sender-addresses)
 - [Turnstile](#turnstile)
 - [DNS check](#dns-check)
+- [Search for Agents](#search-for-agents)
 
 ## SES identities and DNS
 
@@ -62,4 +63,57 @@ To disable Turnstile for one environment, set its `BotProtection__Enabled` to `f
 
 After a DNS change, read the `cloudflare_name_servers` output. Run `bash infra/check-dns-cutover.sh <cloudflare-nameserver> [apex-target] [app-target] [www-target]` once for each nameserver. The targets default to the Render hostnames in the script. Pass all three targets in order when one differs.
 
-The script compares the flattened apex A answers with the A answers of the Render target. It checks the `app` and `www` CNAME records against their targets. It compares the other records with Spaceship and ignores the TTL and the TXT chunk boundaries.
+The apex is proxied, so it answers with Cloudflare edge addresses and a comparison with the Render addresses fails by design. For the apex, the script reads `https://useorbit.org/` and checks for the `agent:endpoint` meta tag, which only the Orbit zone adds. It checks the `app` and `www` CNAME records against their targets. It compares the other records with Spaceship and ignores the TTL and the TXT chunk boundaries.
+
+## Search for Agents
+
+`infra/cloudflare.tf` turns on the zone setting `search_for_agents`. Cloudflare then provisions an AI Search instance for the zone. The instance serves `https://useorbit.org/.well-known/search?q=<query>` as Markdown, and it adds four `agent:*` meta tags to each HTML page. The instance is `search-for-agents-3f80ecc2735314886702b6643b15d150` in the `default` namespace. It crawls the apex only, because subdomains are off.
+
+Only the apex is proxied, so the zone can answer on it. Terraform sets `proxied = true` on `apex_cname` and keeps every other record DNS only. It also sets `email_obfuscation` to `off`. With obfuscation on, the proxy rewrites the `mailto:` link and injects a script that the landing CSP blocks. Markdown for Agents (`content_converter`) needs the Pro plan and stays off until the owner decides.
+
+Turnstile checks only the waitlist, sign-in and onboarding POST requests in the API, so a page read never meets it. The zone has no custom WAF rule. A WAF skip rule for the crawler needs a Bot Detection ID, which only Enterprise Bot Management gives. Bot Fight Mode cannot be skipped by a rule. If the first crawl fails, read the Bot Fight Mode and Block AI bots state in the dashboard (**Security > Settings**). Then manage the one setting that blocks `Cloudflare-AI-Search` with `cloudflare_bot_management`.
+
+### Daily check
+
+The job `agent-search` in `.github/workflows/production-plan.yml` runs `node infra/check-agent-search.mjs` once a day. It sends the query `orbit`, so about 30 queries a month are not agent traffic. The check fails when the search answer is not `text/markdown` with a `## <source> (score: <number>)` result, or when `https://useorbit.org/` has no `agent:endpoint` meta tag.
+
+### Agent queries
+
+- **Counts:** the dashboard shows search activity and top retrievals at **AI > AI Search >** the instance **> Metrics**. The documentation names no API for this tab.
+- **Each query:** the zone GraphQL dataset `httpRequestsAdaptiveGroups` is open on all plans and keeps at least 31 days of data ([limits](https://developers.cloudflare.com/analytics/graphql-api/limits/)). The token needs Zone Analytics Read. Run this query, and set `since` and `until` to a window that the API accepts. Split a long window by day.
+
+```graphql
+query AgentQueries($zone: String!, $since: Time!, $until: Time!) {
+  viewer {
+    zones(filter: { zoneTag: $zone }) {
+      httpRequestsAdaptiveGroups(
+        limit: 1000
+        orderBy: [count_DESC]
+        filter: { datetime_geq: $since, datetime_lt: $until, clientRequestPath: "/.well-known/search" }
+      ) {
+        count
+        dimensions {
+          clientRequestQuery
+          userAgent
+        }
+      }
+    }
+  }
+}
+```
+
+The `clientRequestQuery` value holds the `q` parameter. Drop the rows where `q` equals `orbit`, because the daily check sends them.
+
+Never print the agent queries in a GitHub job summary or log. The repository is public.
+
+### Limits and cost
+
+| Item | Free amount | Price past the free amount |
+| --- | --- | --- |
+| Pages crawled | 500 a day | not stated |
+| Semantic queries | 1,000 a month | $0.75 per 1,000 |
+| Full text queries | 1,000 a month | $0.10 per 1,000 |
+| Storage | 10 GB-month | not stated |
+| Ingestion | not stated | $0.75 per million tokens |
+
+AI Search billing started on 2026-12-01. The sitemap lists 1 page and the daily check sends about 30 queries a month, so the expected cost is 0. Do not add a per-minute search check: it sends about 43,200 queries a month.

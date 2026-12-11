@@ -29,7 +29,7 @@ The main Terraform state owns the Render production resources and the staging se
 - `production.tf` imports the live API and declares the production database, web service, and landing site.
 - `staging.tf` declares the staging API, web service, and landing site.
 - `configuration.tf` owns the service environment groups and their SSM inputs.
-- `cloudflare.tf` owns the zone, the DNS records, and the Turnstile widget.
+- `cloudflare.tf` owns the zone, the DNS records, the zone settings (Search for Agents and email obfuscation), and the Turnstile widget.
 - `ses.tf` owns the SES identities, the event routing, and the send credentials.
 - `uploads.tf` owns the S3 uploads bucket and a scoped IAM user for each environment.
 - `variables.tf` holds the inputs. `versions.tf` pins the providers and sets the S3 state.
