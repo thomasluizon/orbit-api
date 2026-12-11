@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Models;
+using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -93,6 +94,7 @@ public partial class ProcessUserChatCommandHandler
         var previewer = execution.PendingOperationPreviewer ?? new PendingOperationChangePreviewer(
             data.HabitRepository, data.GoalRepository, data.TagRepository, execution.UserDateService, ai.ToolRegistry);
         var awaiting = await execution.PendingOperationStore.GetAwaitingAsync(request.UserId, cancellationToken);
+        SeedPendingReferences(awaiting);
         turn.OpenPreviewIds = (await execution.PendingOperationStore.GetOpenIdsAsync(request.UserId, cancellationToken)).ToHashSet();
         foreach (var pending in awaiting.Take(ChatTurnLimits.MaxPendingPreviews))
         {
@@ -143,7 +145,7 @@ public partial class ProcessUserChatCommandHandler
         if (request.BlockAnswer is null)
             turn.MessageAllowanceConsumed = true;
 
-        return await ai.IntentService.SendWithToolsAsync(
+        return await Model.SendWithToolsAsync(
             new AiToolRequest(
                 request.Message,
                 systemPrompt,
@@ -185,9 +187,9 @@ public partial class ProcessUserChatCommandHandler
 
     private static object ChatToolSchema(Orbit.Application.Chat.Tools.IAiTool tool, AgentClientContext? client, bool composition,
         bool hasAccountRead = false, IReadOnlyList<HabitSetupDraft>? drafts = null) =>
-        DecorateChatToolSchema(tool, tool is AskTool ask
+        ReferenceArguments.NameReferences(DecorateChatToolSchema(tool, tool is AskTool ask
             ? hasAccountRead || drafts is { Count: > 0 } ? ask.GetParameterSchema(hasAccountRead, drafts) : ask.GetCacheableParameterSchema()
-            : tool.GetParameterSchema(), client, composition);
+            : tool.GetParameterSchema(), client, composition));
 
     private static object DecorateChatToolSchema(Orbit.Application.Chat.Tools.IAiTool tool, object schema,
         AgentClientContext? client, bool composition)
