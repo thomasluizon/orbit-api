@@ -1234,6 +1234,16 @@
       {
         "EntityId": "00000000-0000-0000-0000-000000000009",
         "EntityName": "Stretch",
+        "Field": "reminder_enabled",
+        "OldValue": "true",
+        "NewValue": "True",
+        "ValueType": "boolean",
+        "ProposedValue": true,
+        "IsEditable": true
+      },
+      {
+        "EntityId": "00000000-0000-0000-0000-000000000009",
+        "EntityName": "Stretch",
         "Field": "repeat_reminder",
         "OldValue": "Every 8 hours; starting 10/19/2026 08:00",
         "NewValue": "Every 30 minutes",
@@ -1259,6 +1269,16 @@
             "ValueType": "text",
             "ProposedValue": "00000000-0000-0000-0000-000000000009",
             "IsEditable": false
+          },
+          {
+            "EntityId": "00000000-0000-0000-0000-000000000009",
+            "EntityName": "Stretch",
+            "Field": "reminder_enabled",
+            "OldValue": "true",
+            "NewValue": "True",
+            "ValueType": "boolean",
+            "ProposedValue": true,
+            "IsEditable": true
           },
           {
             "EntityId": "00000000-0000-0000-0000-000000000009",
@@ -1293,6 +1313,16 @@
       {
         "EntityId": "00000000-0000-0000-0000-000000000009",
         "EntityName": "Stretch",
+        "Field": "reminder_enabled",
+        "OldValue": "true",
+        "NewValue": "True",
+        "ValueType": "boolean",
+        "ProposedValue": true,
+        "IsEditable": true
+      },
+      {
+        "EntityId": "00000000-0000-0000-0000-000000000009",
+        "EntityName": "Stretch",
         "Field": "repeat_reminder",
         "OldValue": "A cada 8 horas; a partir de 19/10/2026 08:00",
         "NewValue": "A cada 30 minutos",
@@ -1318,6 +1348,16 @@
             "ValueType": "text",
             "ProposedValue": "00000000-0000-0000-0000-000000000009",
             "IsEditable": false
+          },
+          {
+            "EntityId": "00000000-0000-0000-0000-000000000009",
+            "EntityName": "Stretch",
+            "Field": "reminder_enabled",
+            "OldValue": "true",
+            "NewValue": "True",
+            "ValueType": "boolean",
+            "ProposedValue": true,
+            "IsEditable": true
           },
           {
             "EntityId": "00000000-0000-0000-0000-000000000009",
@@ -1804,6 +1844,16 @@
       {
         "EntityId": "00000000-0000-0000-0000-000000000000",
         "EntityName": "Drink",
+        "Field": "reminder_enabled",
+        "OldValue": null,
+        "NewValue": "True",
+        "ValueType": "boolean",
+        "ProposedValue": true,
+        "IsEditable": true
+      },
+      {
+        "EntityId": "00000000-0000-0000-0000-000000000000",
+        "EntityName": "Drink",
         "Field": "repeat_reminder",
         "OldValue": null,
         "NewValue": "Every 3 hours",
@@ -1848,6 +1898,16 @@
             "NewValue": "Day",
             "ValueType": "text",
             "ProposedValue": "Day",
+            "IsEditable": true
+          },
+          {
+            "EntityId": "00000000-0000-0000-0000-000000000000",
+            "EntityName": "Drink",
+            "Field": "reminder_enabled",
+            "OldValue": null,
+            "NewValue": "True",
+            "ValueType": "boolean",
+            "ProposedValue": true,
             "IsEditable": true
           },
           {
@@ -1903,6 +1963,16 @@
       {
         "EntityId": "00000000-0000-0000-0000-000000000000",
         "EntityName": "Drink",
+        "Field": "reminder_enabled",
+        "OldValue": null,
+        "NewValue": "True",
+        "ValueType": "boolean",
+        "ProposedValue": true,
+        "IsEditable": true
+      },
+      {
+        "EntityId": "00000000-0000-0000-0000-000000000000",
+        "EntityName": "Drink",
         "Field": "repeat_reminder",
         "OldValue": null,
         "NewValue": "A cada 3 horas",
@@ -1947,6 +2017,16 @@
             "NewValue": "Day",
             "ValueType": "text",
             "ProposedValue": "Day",
+            "IsEditable": true
+          },
+          {
+            "EntityId": "00000000-0000-0000-0000-000000000000",
+            "EntityName": "Drink",
+            "Field": "reminder_enabled",
+            "OldValue": null,
+            "NewValue": "True",
+            "ValueType": "boolean",
+            "ProposedValue": true,
             "IsEditable": true
           },
           {
@@ -3934,6 +4014,16 @@
       {
         "EntityId": "00000000-0000-0000-0000-000000000009",
         "EntityName": "Stretch",
+        "Field": "reminder_enabled",
+        "OldValue": "true",
+        "NewValue": "True",
+        "ValueType": "boolean",
+        "ProposedValue": true,
+        "IsEditable": true
+      },
+      {
+        "EntityId": "00000000-0000-0000-0000-000000000009",
+        "EntityName": "Stretch",
         "Field": "repeat_reminder",
         "OldValue": "Every 8 hours; starting 10/19/2026 08:00",
         "NewValue": "Every 30 minutes",
@@ -3995,6 +4085,16 @@
           {
             "EntityId": "00000000-0000-0000-0000-000000000009",
             "EntityName": "Stretch",
+            "Field": "reminder_enabled",
+            "OldValue": "true",
+            "NewValue": "True",
+            "ValueType": "boolean",
+            "ProposedValue": true,
+            "IsEditable": true
+          },
+          {
+            "EntityId": "00000000-0000-0000-0000-000000000009",
+            "EntityName": "Stretch",
             "Field": "repeat_reminder",
             "OldValue": "Every 8 hours; starting 10/19/2026 08:00",
             "NewValue": "Every 30 minutes",
@@ -4043,6 +4143,16 @@
         "ValueType": "text",
         "ProposedValue": "00000000-0000-0000-0000-000000000009",
         "IsEditable": false
+      },
+      {
+        "EntityId": "00000000-0000-0000-0000-000000000009",
+        "EntityName": "Stretch",
+        "Field": "reminder_enabled",
+        "OldValue": "true",
+        "NewValue": "True",
+        "ValueType": "boolean",
+        "ProposedValue": true,
+        "IsEditable": true
       },
       {
         "EntityId": "00000000-0000-0000-0000-000000000009",
@@ -4104,6 +4214,16 @@
             "ValueType": "text",
             "ProposedValue": "00000000-0000-0000-0000-000000000009",
             "IsEditable": false
+          },
+          {
+            "EntityId": "00000000-0000-0000-0000-000000000009",
+            "EntityName": "Stretch",
+            "Field": "reminder_enabled",
+            "OldValue": "true",
+            "NewValue": "True",
+            "ValueType": "boolean",
+            "ProposedValue": true,
+            "IsEditable": true
           },
           {
             "EntityId": "00000000-0000-0000-0000-000000000009",

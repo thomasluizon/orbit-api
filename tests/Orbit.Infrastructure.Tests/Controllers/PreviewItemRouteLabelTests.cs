@@ -39,6 +39,7 @@ public sealed class PreviewItemRouteLabelTests
         ["ChatController.QueryHabitRanking"] = NoItems,
         ["ChatController.GetHabitRankingPage"] = NoItems,
         ["ChatController.DismissOffers"] = NoItems,
+        ["ChatController.CloseBlock"] = NoItems,
         ["AiController.RefreshPendingOperationPreview"] = Part2,
         ["AiController.RevisePendingOperation"] = Part2,
         ["AiController.ResolveClarification"] = Part2,

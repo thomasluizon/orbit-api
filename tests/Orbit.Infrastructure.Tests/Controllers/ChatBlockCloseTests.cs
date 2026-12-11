@@ -22,6 +22,7 @@ using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
 using Orbit.Infrastructure.Tests.Services;
+using Orbit.Tests.Shared;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -42,7 +43,7 @@ public sealed class ChatBlockCloseTests : IDisposable
             .AddMediatR(config => config.RegisterServicesFromAssemblyContaining<CloseChatBlockCommand>())
             .AddSingleton<IIssuedAiBlockStore>(_store).AddSingleton<IUnitOfWork>(_work)
             .AddSingleton<IConversationTurnRecorder>(_fixture.Store).AddSingleton(_fixture.Flags)
-            .AddSingleton(_allowance).AddSingleton(_model).BuildServiceProvider();
+            .AddSingleton(_allowance).AddSingleton(_model).AddSingleton(SameTitleDetailWriters.NoHabits()).BuildServiceProvider();
     }
 
     private Guid UserId => _fixture.User.Id;

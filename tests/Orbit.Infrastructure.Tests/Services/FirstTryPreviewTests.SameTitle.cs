@@ -165,7 +165,7 @@ public sealed partial class FirstTryPreviewTests
         var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<AgentExecuteOperationResponse>().Subject;
         response.Operation.PolicyReason.Should().Be("step_up_required", JsonSerializer.Serialize(response));
         HasDetail(response.PendingOperation!.Items!.Single(), withFlag);
-        (await _factory.Context.Habits.AsNoTracking().CountAsync(habit => habit.Title == "Water")).Should().Be(2);
+        (await _factory.Context.Habits.AsNoTracking().ToListAsync()).Count(habit => habit.Title == "Water").Should().Be(2);
     }
 
     /// <summary>
@@ -370,6 +370,6 @@ public sealed partial class FirstTryPreviewTests
         refreshed.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<PendingOperationRevisionResult>()
             .Which.Preview!.PreviewFingerprint.Should().Be(second.PreviewFingerprint);
         Succeeded(await ApproveAsync(second.Id, client));
-        (await _factory.Context.Habits.AsNoTracking().CountAsync(habit => habit.Title == "Agua")).Should().Be(1);
+        (await _factory.Context.Habits.AsNoTracking().ToListAsync()).Count(habit => habit.Title == "Agua").Should().Be(1);
     }
 }
