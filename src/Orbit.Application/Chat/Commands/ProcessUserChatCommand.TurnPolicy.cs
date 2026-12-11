@@ -296,6 +296,26 @@ public partial class ProcessUserChatCommandHandler
     {
         public override bool ChangePlan => true;
 
+        public override string TurnInstruction(ProcessUserChatCommandHandler handler) =>
+            handler.ChangeListInstruction();
+
+        public override string WithTerminalDirective(string systemPrompt) => systemPrompt;
+
+        public override List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context) =>
+            handler.ChangeListDeclarations(availableTools, request.ClientContext, context, UsesComposition(request, context));
+
+        public override Task<ToolRoundResult> ProcessRoundAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, int iteration,
+            long totalBudgetTokens, ICallCorrection? correction, string? language, Func<AiStreamEvent, Task>? streamSink,
+            CancellationToken ct) =>
+            handler.ProcessChangeListRoundAsync(response, request, context, results, iteration, language, streamSink, ct);
+
+        public override bool DefersCreationBesideRead => false;
+
+        public override bool LeavesPartOfTheRequest(ProcessUserChatCommandHandler handler, ToolExecutionAccumulator results) =>
+            results.ChangesNotPrepared && results.AskBlock is null;
+
         public override (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request) => null;
 
         public override Task<Result<ChatResponse>?> RouteMessageAsync(
@@ -358,7 +378,7 @@ public partial class ProcessUserChatCommandHandler
             string.Join(Environment.NewLine, dynamicContext, "Supported ask forms: " + SupportedAskForms(request));
 
         public override string ToolDescription(IAiTool tool) =>
-            tool is AskTool ? AskTool.ChangePlanDescription : ChangePlanToolDescriptions.For(tool, ChatToolDescription(tool));
+            ChangePlanToolDescriptions.For(tool, ChatToolDescription(tool));
 
         public override object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition)
         {

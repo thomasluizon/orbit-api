@@ -40,6 +40,7 @@
     <InternalsVisibleTo Include="Orbit.Infrastructure.Tests" />
     <InternalsVisibleTo Include="Orbit.Application.Tests" />
     <InternalsVisibleTo Include="Orbit.ProactiveProbe" />
+    <InternalsVisibleTo Include="Orbit.ChangeListProbe" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 

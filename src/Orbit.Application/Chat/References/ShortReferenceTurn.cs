@@ -123,6 +123,8 @@ public sealed class ShortReferenceTurn : IDisposable
                 var outcome = await normalizer.NormalizeAsync(call, ct);
                 if (!outcome.IsResolved)
                     failures[call.Id] = outcome;
+                else
+                    failures.TryRemove(call.Id, out _);
                 normalized.Add(outcome.Call);
             }
             return Result.Success(response.Value with { ToolCalls = normalized });
