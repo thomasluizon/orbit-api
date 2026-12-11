@@ -117,8 +117,8 @@ public class CalendarProjectionEndToEndTests
                     End = new EventDateTime { DateTimeDateTimeOffset = start.AddMinutes(30) }
                 })
                 .ToList());
-        _api.GetEventAsync(Token, "primary", "master-lisbon", Arg.Any<CancellationToken>())
-            .Returns(new Event
+        _api.ListRecurringMastersAsync(Token, "primary", Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+            .Returns(new List<Event> { new()
             {
                 Id = "master-lisbon",
                 Summary = "Lisbon stand-up",
@@ -128,7 +128,7 @@ public class CalendarProjectionEndToEndTests
                     DateTimeDateTimeOffset = occurrences[0],
                     TimeZone = "Europe/Lisbon"
                 }
-            });
+            } });
     }
 
     private User CreateUser(string timeZone)

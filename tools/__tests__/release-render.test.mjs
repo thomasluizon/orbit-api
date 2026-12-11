@@ -16,6 +16,8 @@ const recent = [{ deploy }, { deploy: { id: "dep-dbepj1navr4c73bmtqsg", commit: 
 const transient = { exit: 56, http: "000", body: "" }
 const response = (body, http = 200) => ({ body, http })
 const created = response(deploy, 201)
+const pushedImage = `ghcr.io/${owner}/orbit-api@sha256:` + "a".repeat(64)
+const renderService = (imagePath, extra) => response({ id: serviceId, ownerId: "tea-example", imagePath, ...extra })
 
 function script(job, name) {
   const source = workflow.split(`\n  ${job}:\n`)[1].split(/\n  \w+:\n/)[0]
@@ -24,13 +26,13 @@ function script(job, name) {
   return step.split("        run: |\n")[1].replace(/^          /gm, "")
 }
 
-function replay(t, job, sequences, name = "Trigger and monitor Render deploy") {
+function replay(t, job, sequences, name = "Trigger and monitor Render deploy", { ghcr = "public" } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "orbit-render-retry-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const statePath = join(directory, "state.json")
   const outputPath = join(directory, "output")
   writeFileSync(outputPath, "")
-  writeFileSync(statePath, JSON.stringify({ sequences: { baseline: [response([])], ...sequences }, counts: {}, calls: [], waits: [], elapsed: 0 }))
+  writeFileSync(statePath, JSON.stringify({ sequences: { baseline: [response([])], service: [renderService(pushedImage)], ...sequences }, counts: {}, calls: [], waits: [], elapsed: 0, ghcr: ghcr }))
   writeFileSync(join(directory, "curl"), `#!${process.execPath}
 const fs = require("node:fs")
 const statePath = ${JSON.stringify(statePath)}
@@ -39,8 +41,16 @@ const args = process.argv.slice(2)
 const option = flag => args[args.indexOf(flag) + 1]
 const method = args.includes("--request") ? option("--request") : "GET"
 const url = args.find(arg => arg.startsWith("https://api.render.com/"))
+const registry = args.find(arg => arg.startsWith("https://ghcr.io/"))
+if (registry) {
+  const token = registry.startsWith("https://ghcr.io/token")
+  state.calls.push({ route: token ? "ghcr-token" : "ghcr-manifest", args })
+  fs.writeFileSync(statePath, JSON.stringify(state))
+  process.stdout.write(token ? JSON.stringify(state.ghcr === "public" ? { token: "anonymous" } : { errors: [{ code: "UNAUTHORIZED" }] }) : "200")
+  process.exit(0)
+}
 const route = method === "POST" ? "post" : method === "PATCH" ? "patch"
-  : args.includes("status=live") ? "live" : url?.endsWith("/deploys") ? (state.counts.post ? "list" : "baseline") : "poll"
+  : url?.endsWith("/services/${serviceId}") ? "service" : args.includes("status=live") ? "live" : url?.endsWith("/deploys") ? (state.counts.post ? "list" : "baseline") : "poll"
 if (!url || !state.sequences[route]) {
   console.error("Unexpected request", args)
   process.exit(99)
@@ -114,7 +124,68 @@ test("production: promotes an immutable image instead of requesting a Render bui
   assert.deepEqual(JSON.parse(posts[0].args[posts[0].args.indexOf("--data") + 1]), { imageUrl: image })
   assert.equal(result.counts.poll, 1)
   assert.equal(result.counts.baseline ?? 0, 0)
+  assert.equal(result.counts.patch ?? 0, 0)
 })
+
+const previousImage = "ghcr.io/previous-owner/orbit-api"
+const body = call => JSON.parse(call.args[call.args.indexOf("--data") + 1])
+
+for (const environment of ["staging", "production"]) {
+  for (const [name, suffix, extra, kept] of [
+    ["a digest source", "@sha256:" + "c".repeat(64), {}, {}],
+    ["a tag source with a credential", ":main", { registryCredential: { id: "rgc-example" } }, { registryCredentialId: "rgc-example" }],
+  ]) {
+    test(`${environment}: ${name} of a previous owner moves to the pushed repository before the deploy`, t => {
+      const live = { id, image: { ref: pushedImage }, status: "live" }
+      const result = replay(t, environment, {
+        service: [renderService(previousImage + suffix, extra)], patch: [response({})], post: [response(live, 201)], poll: [response(live)],
+      })
+      assert.equal(result.status, 0, result.stdout + result.stderr)
+      assert.deepEqual(result.calls.map(call => call.route), ["ghcr-token", "ghcr-manifest", "service", "patch", "post", "poll"])
+      assert.deepEqual(body(result.calls[3]), { image: { ownerId: "tea-example", imagePath: pushedImage, ...kept } })
+    })
+  }
+}
+
+for (const environment of ["staging", "production"]) {
+  test(`${environment}: a private package stops before any Render request and names the package`, t => {
+    const result = replay(t, environment, {}, "Trigger and monitor Render deploy", { ghcr: "private" })
+    assert.notEqual(result.status, 0)
+    assert.deepEqual(result.calls.map(call => call.route), ["ghcr-token"])
+    assert.match(result.stdout, /Anonymous pull of ghcr\.io\/example-owner\/orbit-api@sha256:a+ failed .*package example-owner\/orbit-api to Public/)
+  })
+}
+
+test(`${job}: a refused image source stops before the deploy and names the package access`, t => {
+  const result = replay(t, job, { service: [renderService(previousImage)], patch: [response({ message: "unable to fetch image\r\ndenied" }, 400)] })
+  assert.notEqual(result.status, 0)
+  assert.equal(result.counts.patch, 1)
+  assert.equal(result.counts.post ?? 0, 0)
+  assert.match(result.stdout, /refused the image source ghcr\.io\/example-owner\/orbit-api\..*public package or a registry credential/)
+  assert.match(result.stderr, /Render PATCH \S+ answered HTTP 400: unable to fetch image denied\n/)
+})
+
+for (const [name, entry, reported] of [
+  ["a rejected image", response({ message: "unable to fetch image" }, 400), /Render rejected imageUrl: unable to fetch image\. /],
+  ["a refused request", response({ message: "unauthorized" }, 401), /Render answered HTTP 401: unauthorized; /],
+  ["a body with no message", response({}, 400), /Render rejected imageUrl: no message\. /],
+  ["a body that is not JSON", response("<html>", 503), /Render answered HTTP 503: no message; /],
+]) {
+  test(`${job}: ${name} reports the reason that Render gives`, t => {
+    const result = replay(t, job, { post: [entry] })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stdout, reported)
+  })
+}
+
+for (const imagePath of [undefined, "docker.io/library/nginx:latest", "ghcr.io/previous-owner/orbit-web"]) {
+  test(`${job}: the release never replaces the source ${imagePath ?? "of a Git-backed service"}`, t => {
+    const result = replay(t, job, { service: [renderService(imagePath)], post: [response({}, 400)] })
+    assert.notEqual(result.status, 0)
+    assert.equal(result.counts.patch ?? 0, 0)
+    assert.equal(result.counts.post, 1)
+  })
+}
 
 for (const [name, entry] of [
   ["queued", response("", 202)],

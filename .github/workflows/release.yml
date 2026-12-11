@@ -40,6 +40,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -221,6 +222,16 @@ jobs:
             exit 1
           fi
           digest=$(jq -er '.payload.image_digest' <<< "$record")
+          # WHY: a repository transfer can leave the package, and so an older digest, with the former owner:
+          # https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository
+          if ! docker buildx imagetools inspect "ghcr.io/$IMAGE_OWNER/orbit-api@$digest" > /dev/null; then
+            if [ "$FORCE_UNSTAGED" = true ]; then
+              echo 'build_required=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Cannot read ghcr.io/$IMAGE_OWNER/orbit-api@$digest. Check that the package is public, then release that SHA to staging again"
+            exit 1
+          fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "Verified staging deployment: $deployment_id"
@@ -268,7 +279,6 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
-          cache-from: type=gha,scope=api-image
 
       - name: Select production image
         id: image
@@ -423,7 +433,6 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
-          cache-from: type=gha,scope=api-image
 
       - name: Record image digest
         env:

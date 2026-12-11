@@ -35,7 +35,8 @@ public class AiController(
     IAgentOperationExecutor operationExecutor,
     PendingOperationRevisionService revisionService,
     IValidator<ResolveClarificationRequest> resolveClarificationValidator,
-    ILogger<AiController>? logger = null, IConversationPlanStore? plans = null) : ControllerBase
+    ILogger<AiController>? logger = null, IConversationPlanStore? plans = null,
+    ParentResolutionOfferService? parentOffers = null) : ControllerBase
 {
     [HttpGet("capabilities")]
     public Task<IActionResult> GetCapabilitiesMetadata(CancellationToken cancellationToken) =>
@@ -363,7 +364,8 @@ public class AiController(
             return Conflict(new { error = AgentPolicyReasons.StalePreview });
         }
 
-        return Ok(result);
+        return Ok(parentOffers is null ? result
+            : await parentOffers.AttachAsync(userId, pendingExecution, result, request.ClientContext, cancellationToken));
     }
 
     private static bool TryParseClientContext(string? value, out AgentClientContext? context)

@@ -76,7 +76,7 @@ resource "render_web_service" "production_web" {
 resource "render_static_site" "landing" {
   environment_id = render_project.orbit.environments["Production"].id
   name           = "orbit-landing"
-  repo_url       = "https://github.com/thomasluizon/orbit-landing-page"
+  repo_url       = "https://github.com/orbit-habits/orbit-landing-page"
   branch         = "main"
   build_command  = "npm ci && npm run build"
   publish_path   = "dist"

@@ -54,9 +54,9 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
-    <PackageReference Include="PostHog.AspNetCore" Version="2.10.0" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageReference Include="PostHog.AspNetCore" Version="2.12.2" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <PackageReference Include="Scalar.AspNetCore" Version="2.21.0" />
     <PackageReference Include="Sentry.AspNetCore" Version="6.13.0" />
   </ItemGroup>

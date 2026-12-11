@@ -59,15 +59,21 @@ Render provider v1.9.1 always sends `MaintenanceMode` in the web service update 
 
 `render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
 
+A repository transfer changes `<GHCR_OWNER>`. Before each deploy, both API release jobs read `imagePath` of the service. When it names `orbit-api` of another owner, the job sets the pushed image with [`PATCH /v1/services/{serviceId}`](https://api-docs.render.com/reference/update-service). GHCR [creates a new package as private](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), so make the new package public before the release. GitHub has no REST endpoint for the visibility, so change it in the package settings. Before each Render request, `render_require_public_image` of `.github/scripts/render-release.sh` pulls the image anonymously and stops the job with the package name when the pull fails.
+
 The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/<GHCR_OWNER>/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
 
 ## Production API image source
 
 `render_web_service.production_api` keeps the imported service `srv-d6tc2isr85hc739bf75g`, named `orbit-api`. It keeps the `starter` plan, the `ohio` region, the domain `api.useorbit.org`, `/health`, and a shutdown delay of 300 seconds. It pulls the public image `ghcr.io/<GHCR_OWNER>/orbit-api`. `production_api_digest` seeds the image, and `.github/workflows/release.yml` owns later releases. The service has no Render build and no pre-deploy command.
 
+Each image build restores the packages again and uses no GitHub Actions layer cache. BuildKit [sets no time limit on a cached layer download](https://github.com/moby/buildkit/blob/master/cache/remotecache/gha/gha.go), so a slow download can use the whole job limit.
+
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
-Production keeps the main-only selection and the healthy staging admission. The override `force_unstaged` bypasses only the current staging health. It still needs a successful staging digest record for the commit. A legacy record without a digest needs a new staging release of that commit.
+Production keeps the main-only selection and the healthy staging admission. The production job also reads the recorded image under the current repository owner, because a repository transfer can leave an older image with the former owner.
+
+The override `force_unstaged` bypasses the staging admission. It promotes a successful staging digest record when the registry gives that image. Without such a record or image, it builds the commit again. A normal release then stops, so release that commit to staging again.
 
 ## Startup migrations and long migrations
 
@@ -87,7 +93,7 @@ Create each SecureString in SSM Parameter Store in `us-east-2` before the plan. 
 | `StagingEval__AccountIds` | Both API environments |
 | `AI__EvalApiKey` (optional) | Both API environments |
 | `REVIEW_ACCOUNT_CODE`, `REVIEW_ACCOUNT_EMAIL` | Production API only |
-| `TEST_ACCOUNTS` | Staging API only |
+| `TEST_ACCOUNTS` | Staging API only. Comma-separated `email:code` entries. An entry `email:code:pro` gives the account lifetime Pro at sign-in. |
 | `Stripe__ProProductId` and the four `Stripe__*PriceId*` keys (String parameters) | Staging API only |
 | `SENTRY_DSN` | Each web service |
 
@@ -138,11 +144,11 @@ Run `terraform -chdir=infra init -backend=false -input=false`, then `npm test --
 
 ## API release admission
 
-Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at exactly the selected SHA. A pull request run, a run for another branch, and a run for another SHA do not qualify. A commit that a bot merged can have no push CI. In that case, confirm that `main` still points to the commit and dispatch both workflows:
+Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at exactly the selected SHA. A pull request run, a run for another branch, and a run for another SHA do not qualify. When a qualifying run is still queued or in progress, admission waits for it, up to 30 minutes, and it fails at once for a run that ended without success. A commit that a bot merged can have no push CI. In that case, confirm that `main` still points to the commit and dispatch both workflows:
 
 ```sh
-gh workflow run test.yml --ref main --repo thomasluizon/orbit-api
-gh workflow run guards.yml --ref main --repo thomasluizon/orbit-api
+gh workflow run test.yml --ref main --repo orbit-habits/orbit-api
+gh workflow run guards.yml --ref main --repo orbit-habits/orbit-api
 ```
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.

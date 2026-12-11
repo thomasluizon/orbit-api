@@ -47,7 +47,7 @@ for (const address of [...generated.resource_changes.map(item => item.address), 
  */
 const imageSource = (digest, tag) => ({
   docker: null,
-  image: { digest, image_url: 'ghcr.io/thomasluizon/orbit-api', registry_credential_id: null, tag },
+  image: { digest, image_url: 'ghcr.io/orbit-habits/orbit-api', registry_credential_id: null, tag },
   native_runtime: null,
 })
 const imageDrift = (address, mutate = () => {}) => {
@@ -124,11 +124,128 @@ test('accepts a no-op Turnstile widget and rejects a mode drift on it', () => {
   drift.resource_drift = [structuredClone(widget(drift))]
   drift.resource_drift[0].change.before.mode = 'managed'
   drift.resource_drift[0].change.actions = ['update']
-  assert.deepEqual(checkProductionPlan(drift), ['Production drift detected on cloudflare_turnstile_widget.orbit'])
+  assert.deepEqual(checkProductionPlan(drift), ['Production drift detected on cloudflare_turnstile_widget.orbit: update (mode)'])
   const pending = clean()
   widget(pending).change.before.mode = 'managed'
   widget(pending).change.actions = ['update']
-  assert.deepEqual(checkProductionPlan(pending), ['Unexpected production change to cloudflare_turnstile_widget.orbit'])
+  assert.deepEqual(checkProductionPlan(pending), ['Unexpected production change to cloudflare_turnstile_widget.orbit: update (mode)'])
+})
+test('names the update action and headers path on staging_landing without values', () => {
+  const plan = clean()
+  const site = plan.resource_changes.find(item => item.address === 'render_static_site.staging_landing')
+  site.change = {
+    actions: ['update'],
+    before: { headers: [{ path: '/*', name: 'Content-Security-Policy', value: 'old-csp-value' }] },
+    after: { headers: [{ path: '/*', name: 'Content-Security-Policy', value: 'new-csp-value' }] },
+    before_sensitive: {},
+    after_sensitive: {},
+  }
+  const issues = checkProductionPlan(plan)
+  assert.deepEqual(issues, ['Unexpected production change to render_static_site.staging_landing: update (headers)'])
+  assert.ok(!issues.join('\n').includes('old-csp-value') && !issues.join('\n').includes('new-csp-value'))
+})
+test('names both changed paths on a two-path update without values', () => {
+  const plan = clean()
+  const site = plan.resource_changes.find(item => item.address === 'render_static_site.staging_landing')
+  site.change = {
+    actions: ['update'],
+    before: { headers: [{ path: '/*', name: 'X-Frame-Options', value: 'SAMEORIGIN' }], publish_path: 'public-old' },
+    after: { headers: [{ path: '/*', name: 'X-Frame-Options', value: 'DENY' }], publish_path: 'dist-new' },
+    before_sensitive: {},
+    after_sensitive: {},
+  }
+  const issues = checkProductionPlan(plan)
+  assert.deepEqual(issues, ['Unexpected production change to render_static_site.staging_landing: update (headers, publish_path)'])
+  for (const leaked of ['SAMEORIGIN', 'DENY', 'public-old', 'dist-new']) assert.ok(!issues.join('\n').includes(leaked))
+})
+test('prints only the action for a create without paths or values', () => {
+  const created = clean()
+  created.resource_changes.find(item => item.address === 'render_static_site.staging_landing').change = {
+    actions: ['create'],
+    before: null,
+    after: { name: 'created-site-value', publish_path: 'created-dist-value' },
+    before_sensitive: false,
+    after_sensitive: {},
+  }
+  const createdIssues = checkProductionPlan(created)
+  assert.deepEqual(createdIssues, ['Unexpected production change to render_static_site.staging_landing: create'])
+  assert.ok(!createdIssues.join('\n').includes('created-site-value'))
+})
+test('prints only the action for a delete without paths or values', () => {
+  const deleted = clean()
+  deleted.resource_changes.find(item => item.address === 'render_static_site.staging_landing').change = {
+    actions: ['delete'],
+    before: { name: 'deleted-site-value', publish_path: 'deleted-dist-value' },
+    after: null,
+    before_sensitive: {},
+    after_sensitive: false,
+  }
+  const deletedIssues = checkProductionPlan(deleted)
+  assert.deepEqual(deletedIssues, ['Unexpected production change to render_static_site.staging_landing: delete'])
+  assert.ok(!deletedIssues.join('\n').includes('deleted-site-value'))
+})
+test('marks sensitive paths from before_sensitive and after_sensitive without values', () => {
+  const afterFlagged = clean()
+  const group = afterFlagged.resource_changes.find(item => item.address === 'render_env_group.production_api')
+  group.change = {
+    actions: ['update'],
+    before: { ...structuredClone(group.change.before), env_vars: { ...structuredClone(group.change.before.env_vars), AI__ApiKey: { value: 'before-secret-token' } } },
+    after: { ...structuredClone(group.change.after), env_vars: { ...structuredClone(group.change.after.env_vars), AI__ApiKey: { value: 'after-secret-token' } } },
+    before_sensitive: { env_vars: { AI__ApiKey: { value: false } } },
+    after_sensitive: { env_vars: { AI__ApiKey: { value: true } } },
+  }
+  const afterIssues = checkProductionPlan(afterFlagged)
+  assert.deepEqual(afterIssues, ['Unexpected production change to render_env_group.production_api: update (env_vars.AI__ApiKey.value (sensitive))'])
+  assert.ok(!afterIssues.join('\n').includes('before-secret-token') && !afterIssues.join('\n').includes('after-secret-token'))
+
+  const beforeAndNested = clean()
+  beforeAndNested.resource_changes.find(item => item.address === 'cloudflare_turnstile_widget.orbit').change = {
+    actions: ['update'],
+    before: { domains: ['old-domain.example'], mode: 'managed', secret: 'old-widget-secret', metadata: { key: 'old-meta-secret' } },
+    after: { domains: ['new-domain.example'], mode: 'invisible', secret: 'new-widget-secret', metadata: { key: 'new-meta-secret' } },
+    before_sensitive: { domains: [true], secret: true },
+    after_sensitive: { metadata: true },
+  }
+  const nestedIssues = checkProductionPlan(beforeAndNested)
+  assert.deepEqual(nestedIssues, [
+    'Unexpected production change to cloudflare_turnstile_widget.orbit: update (domains (sensitive), mode, secret (sensitive), metadata.key (sensitive))',
+  ])
+  for (const leaked of ['old-domain.example', 'new-domain.example', 'old-widget-secret', 'new-widget-secret', 'old-meta-secret', 'new-meta-secret']) {
+    assert.ok(!nestedIssues.join('\n').includes(leaked))
+  }
+})
+test('names the action and paths on guarded resource drift without values', () => {
+  const drift = clean()
+  drift.resource_drift = [
+    {
+      address: 'render_static_site.staging_landing',
+      change: {
+        actions: ['update'],
+        before: { branch: 'main', headers: [{ path: '/*', name: 'Content-Security-Policy', value: 'live-csp-value' }] },
+        after: { branch: 'preview-branch', headers: [{ path: '/*', name: 'Content-Security-Policy', value: 'tf-csp-value' }] },
+        before_sensitive: {},
+        after_sensitive: {},
+      },
+    },
+    {
+      address: 'cloudflare_workers_route.staging_assetlinks',
+      change: {
+        actions: ['delete'],
+        before: { pattern: 'app-staging.useorbit.org/.well-known/*' },
+        after: null,
+        before_sensitive: {},
+        after_sensitive: false,
+      },
+    },
+  ]
+  const issues = checkProductionPlan(drift)
+  assert.deepEqual(issues, [
+    'Production drift detected on render_static_site.staging_landing: update (branch, headers)',
+    'Production drift detected on cloudflare_workers_route.staging_assetlinks: delete',
+  ])
+  for (const leaked of ['live-csp-value', 'tf-csp-value', 'preview-branch', 'app-staging.useorbit.org']) {
+    assert.ok(!issues.join('\n').includes(leaked))
+  }
 })
 test('rejects missing resources and changed shutdown or sender even on a no-op plan', () => {
   const missing = clean()

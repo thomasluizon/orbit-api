@@ -89,7 +89,7 @@ public sealed partial class PushNotificationServiceTests
         await SeedWebPushSubscription("https://fcm.googleapis.com/sub/live-one");
         await SeedWebPushSubscription("https://fcm.googleapis.com/sub/live-two");
         var handler = new HangingPushHandler();
-        var time = new FakeTimeProvider();
+        var time = new ArmedClock();
         var log = new DeliveryLog();
         var settings = new PushDeliverySettings { AttemptTimeoutSeconds = 1, Concurrency = 3 };
         var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings), log,
@@ -98,6 +98,7 @@ public sealed partial class PushNotificationServiceTests
         var send = service.TrySendToUserAsync(_userId, "Title", "Body");
         await handler.HangStarted.Task.WaitAsync(HangGuard);
         for (var i = 0; i < 2; i++) (await log.Sent.WaitAsync(HangGuard)).Should().BeTrue();
+        await time.WhenArmed(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds), count: 3 * 2);
         time.Advance(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
         (await send.WaitAsync(HangGuard)).Should().BeTrue();
         handler.Calls.Should().Be(3);
@@ -181,7 +182,7 @@ public sealed partial class PushNotificationServiceTests
         for (var i = 0; i < 500; i++)
             _dbContext.PushSubscriptions.Add(PushSubscription.Create(_userId, $"token-{i}", "fcm", "auth").Value);
         await _dbContext.SaveChangesAsync();
-        var time = new FakeTimeProvider();
+        var time = new ArmedClock();
         var wire = new ConcurrentPushHandler { Latency = TimeSpan.FromMilliseconds(35), Time = time };
         var settings = new PushDeliverySettings { Concurrency = 8, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
@@ -201,6 +202,7 @@ public sealed partial class PushNotificationServiceTests
             (time.GetUtcNow() - begin).Should().BeGreaterThan(TimeSpan.FromSeconds(2));
             wire.Calls.Should().Be(500);
             wire.Completed.Should().Be(500);
+            time.ArmedCount(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds)).Should().Be(500);
             wire.Peak.Should().BeLessThanOrEqualTo(8);
             (await _dbContext.PushSubscriptions.CountAsync()).Should().Be(500);
         }
@@ -217,7 +219,7 @@ public sealed partial class PushNotificationServiceTests
             PushSubscription.Create(_userId, "live", "fcm", "auth").Value);
         await _dbContext.SaveChangesAsync();
         var wire = new BlockingFcmHandler();
-        var time = new FakeTimeProvider();
+        var time = new ArmedClock();
         var settings = new PushDeliverySettings { Concurrency = 1, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
         {
@@ -240,6 +242,7 @@ public sealed partial class PushNotificationServiceTests
             }
             else
             {
+                await time.WhenArmed(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
                 time.Advance(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
                 (await send.WaitAsync(HangGuard)).Should().BeTrue();
                 wire.LiveDeliveries.Should().Be(1);
@@ -255,7 +258,7 @@ public sealed partial class PushNotificationServiceTests
     {
         _dbContext.PushSubscriptions.Add(PushSubscription.Create(_userId, "body-stalls", "fcm", "auth").Value);
         await _dbContext.SaveChangesAsync();
-        var time = new FakeTimeProvider();
+        var time = new ArmedClock();
         var content = new SlowFcmContent(time);
         var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         var settings = new PushDeliverySettings { Concurrency = 1, AttemptTimeoutSeconds = 1 };
@@ -271,6 +274,7 @@ public sealed partial class PushNotificationServiceTests
                 new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings), time);
             var send = service.TrySendToUserAsync(_userId, "Title", "Body");
             await content.Armed.Task.WaitAsync(HangGuard);
+            await time.WhenArmed(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
             time.Advance(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
             (await send.WaitAsync(HangGuard)).Should().BeFalse();
             handler.CallCount.Should().Be(1);
@@ -292,7 +296,7 @@ public sealed partial class PushNotificationServiceTests
         db.PushSubscriptions.Add(PushSubscription.Create(fallbackUser.Id, "fallback", "fcm", "auth").Value);
         await db.SaveChangesAsync();
         using var fallbackDb = factory.CreateContext();
-        var time = new FakeTimeProvider();
+        var time = new ArmedClock();
         var wire = new ConcurrentPushHandler { Latency = TimeSpan.FromMilliseconds(300), Time = time };
         var settings = new PushDeliverySettings { Concurrency = 1, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
@@ -315,6 +319,7 @@ public sealed partial class PushNotificationServiceTests
             (time.GetUtcNow() - begin).Should().BeGreaterThan(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
             wire.Calls.Should().Be(6);
             wire.Completed.Should().Be(6);
+            time.ArmedCount(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds)).Should().Be(6);
             wire.Peak.Should().Be(1);
         }
         finally { app.Delete(); }

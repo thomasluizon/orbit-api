@@ -78,11 +78,15 @@ jobs:
 
       - name: API release admission tests
         if: ${{ !cancelled() }}
-        run: node --test .github/scripts/release-admission.test.mjs .github/scripts/stripe-webhook-version.test.mjs
+        run: node --test .github/scripts/release-admission.test.mjs .github/scripts/stripe-webhook-version.test.mjs .github/scripts/render-release-image.test.mjs
 
       - name: CI input selection tests
         if: ${{ !cancelled() }}
         run: node --test .github/scripts/changed-inputs.test.mjs
+
+      - name: Pullfrog release pin tests
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/pullfrog-pin.test.mjs
 
       - name: OpenAPI publication guard tests
         if: ${{ !cancelled() }}

@@ -51,6 +51,10 @@ if (args.includes("POST")) {
 }
 process.exitCode = ${exit}
 `, { mode: 0o755 })
+  writeFileSync(join(directory, "docker"), `#!/bin/sh
+[ "$*" = "buildx imagetools inspect ghcr.io/example-owner/orbit-api@${digest}" ] || exit 99
+exit "\${REGISTRY_EXIT:-0}"
+`, { mode: 0o755 })
   const result = spawnSync("bash", ["-c", script(jobName, step)], {
     cwd: root, encoding: "utf8", timeout: 5000,
     env: {
@@ -140,6 +144,18 @@ test("only an explicit override without a successful staging image requests a pr
   const unavailable = replay(t, "production", "Resolve verified staging image", [record], fixture.statuses, 1, true)
   assert.notEqual(unavailable.status, 0)
   assert.equal(unavailable.output, "")
+})
+
+test("a recorded digest that the current image repository cannot give is never promoted", t => {
+  const record = recordedImage(t)
+  const missing = { REGISTRY_EXIT: "1" }
+  const refused = replay(t, "production", "Resolve verified staging image", [record], fixture.statuses, 0, false, missing)
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr)
+  assert.equal(refused.output, "")
+  assert.match(refused.stdout, /::error::Cannot read ghcr\.io\/example-owner\/orbit-api@sha256:a{64}\./)
+  const forced = replay(t, "production", "Resolve verified staging image", [record], fixture.statuses, 0, true, missing)
+  assert.equal(forced.status, 0, forced.stdout + forced.stderr)
+  assert.equal(forced.output, "build_required=true\n")
 })
 
 function blocks(jobName) {

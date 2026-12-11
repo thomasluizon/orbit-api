@@ -16,6 +16,10 @@ internal interface IGoogleCalendarApi
     Task<IReadOnlyList<Event>> ListEventsAsync(
         string accessToken, string calendarId, DateTime? updatedMin, CancellationToken ct, CalendarReadWindow? window = null);
 
-    /// <summary>Fetches a single event (used to resolve a recurring master's RRULE).</summary>
-    Task<Event> GetEventAsync(string accessToken, string calendarId, string eventId, CancellationToken ct);
+    /// <summary>
+    /// Lists the events of a single calendar over the same window with SingleEvents=false and no order,
+    /// following page tokens. The result holds each recurring master with its recurrence and start zone.
+    /// </summary>
+    Task<IReadOnlyList<Event>> ListRecurringMastersAsync(
+        string accessToken, string calendarId, CancellationToken ct, CalendarReadWindow? window = null);
 }

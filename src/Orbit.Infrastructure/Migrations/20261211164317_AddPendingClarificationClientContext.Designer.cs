@@ -12,7 +12,7 @@ using Orbit.Infrastructure.Persistence;
 namespace Orbit.Infrastructure.Migrations
 {
     [DbContext(typeof(OrbitDbContext))]
-    [Migration("20261130023800_AddPendingClarificationClientContext")]
+    [Migration("20261211164317_AddPendingClarificationClientContext")]
     partial class AddPendingClarificationClientContext
     {
         /// <inheritdoc />
@@ -664,6 +664,13 @@ namespace Orbit.Infrastructure.Migrations
                             Description = "Roll out the guided create, edit and onboarding flows",
                             Enabled = true,
                             UpdatedAtUtc = new DateTime(2026, 11, 29, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Key = "ai_change_plan",
+                            Description = "The model is the only owner of the act-or-ask decision on the short-prompt chat path",
+                            Enabled = false,
+                            UpdatedAtUtc = new DateTime(2026, 11, 18, 0, 0, 0, 0, DateTimeKind.Utc)
                         });
                 });
 

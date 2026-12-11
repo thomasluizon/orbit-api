@@ -1,9 +1,11 @@
+using System.Linq.Expressions;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using FluentValidation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat;
@@ -11,6 +13,7 @@ using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Models;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
@@ -30,6 +33,7 @@ public class AiControllerTests
         Substitute.For<IValidator<ResolveClarificationRequest>>();
     private readonly AiController _controller;
     private static readonly Guid UserId = Guid.NewGuid();
+    private static readonly DateOnly Today = new(2026, 11, 30);
 
     public AiControllerTests()
     {
@@ -573,6 +577,64 @@ public class AiControllerTests
                 request.Arguments.ValueKind == JsonValueKind.Object &&
                 request.Arguments.GetProperty("habit_id").GetString() == "habit-123"),
             Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false, "Morning", "Log Morning too")]
+    [InlineData(true, "Bad Habits", "Log a slip on Bad Habits too")]
+    public async Task ExecutePendingOperation_LastChildLogged_OffersTheParent(bool bad, string parentTitle, string label)
+    {
+        var parent = Habit.Create(new(HabitSchedule.Recurring, UserId, parentTitle, FrequencyUnit.Day, 1, Today,
+            IsBadHabit: bad)).Value;
+        var child = Habit.Create(new(HabitSchedule.Recurring, UserId, "Cheat diet", FrequencyUnit.Day, 1, Today,
+            IsBadHabit: bad, ParentHabitId: parent.Id)).Value;
+        var controller = ParentOfferController([parent, child], [new HabitScheduleLogDay(child.Id, Today, 1, 0, true)]);
+        var id = Guid.NewGuid();
+        _pendingOperationStore.GetExecution(UserId, id).Returns(new PendingAgentOperationExecution(id,
+            AgentCapabilityIds.HabitsWrite, "log_habit", JsonSerializer.SerializeToElement(new { habit_id = child.Id }),
+            AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation, PreviewFingerprint: "prepared"));
+        _changePreviewer.PreviewAsync(UserId, "log_habit", Arg.Any<JsonElement>(), Arg.Any<CancellationToken>(),
+                Arg.Any<AgentClientContext?>())
+            .Returns(Result.Success<PendingOperationChangePreview?>(new([], 1, [], "prepared")));
+        _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentExecuteOperationResponse(new AgentOperationResult("log_habit", "log_habit",
+                AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.Succeeded)));
+        var client = new AgentClientContext(Locale: "en", SupportsParts: true, SupportsPendingOperationChanges: true,
+            SupportsProactiveOffers: true, ConversationId: Guid.NewGuid());
+
+        var result = await controller.ExecutePendingOperation(id,
+            new AiController.ExecutePendingOperationRequest("agc_token", client), CancellationToken.None);
+
+        var action = result.Should().BeOfType<OkObjectResult>().Which.Value.Should()
+            .BeOfType<AgentExecuteOperationResponse>().Which.NextAction;
+        action.Should().NotBeNull();
+        action!.EntityId.Should().Be(parent.Id);
+        action.Label.Should().Be(label);
+    }
+
+    private AiController ParentOfferController(List<Habit> habits, List<HabitScheduleLogDay> logs)
+    {
+        var habitRepository = Substitute.For<IGenericRepository<Habit>>();
+        habitRepository.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habits);
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
+        var reader = Substitute.For<IHabitScheduleLogReader>();
+        reader.ReadDaysAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(),
+            Arg.Any<CancellationToken>()).Returns(logs);
+        var offers = Substitute.For<IConversationOfferStore>();
+        offers.DismissedAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new HashSet<string>());
+        var parentOffers = new ParentResolutionOfferService(habitRepository, Substitute.For<IGenericRepository<User>>(),
+            dates, reader, offers, NullLogger<ParentResolutionOfferService>.Instance);
+        return new AiController(_catalogService, _policyEvaluator,
+            new AgentPendingStores(_pendingOperationStore, _pendingClarificationStore),
+            _stepUpService, _auditService, _operationExecutor,
+            new PendingOperationRevisionService(_pendingOperationStore, _changePreviewer,
+                Substitute.For<IValidator<RevisePendingOperationRequest>>(), new AiToolRegistry([])),
+            _resolveClarificationValidator, parentOffers: parentOffers)
+        {
+            ControllerContext = _controller.ControllerContext
+        };
     }
 
     [Fact]

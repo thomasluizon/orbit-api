@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime;
 using System.Text.Json;
 using FluentAssertions;
@@ -97,8 +98,17 @@ public class ProcessMemoryMonitorTests
             nowAtUtc.AddSeconds(30));
         logger.Logs.Should().HaveCount(2);
         logger.Logs[1].Should().Be((LogLevel.Warning, "API memory breakdown {}"));
-        logger.Logs[0].Should().Be((LogLevel.Warning,
-            $"API memory budget exceeded: anonymous plus shmem {ApiMemoryBudget.WarningBytes} bytes ({ApiMemoryBudget.WarningBytes * 100d / ApiMemoryBudget.ContainerBytes:F1}% of {ApiMemoryBudget.ContainerBytes}); anonymous {half} bytes; shmem {ApiMemoryBudget.WarningBytes - half} bytes; working set {ApiMemoryBudget.WarningBytes} bytes; managed 100 bytes; committed heap 200 bytes; heap limit {ApiMemoryBudget.HeapBytes} bytes"));
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("pt-BR");
+            logger.Logs[0].Should().Be((LogLevel.Warning, string.Create(CultureInfo.InvariantCulture,
+                $"API memory budget exceeded: anonymous plus shmem {ApiMemoryBudget.WarningBytes} bytes ({ApiMemoryBudget.WarningBytes * 100d / ApiMemoryBudget.ContainerBytes:F1}% of {ApiMemoryBudget.ContainerBytes}); anonymous {half} bytes; shmem {ApiMemoryBudget.WarningBytes - half} bytes; working set {ApiMemoryBudget.WarningBytes} bytes; managed 100 bytes; committed heap 200 bytes; heap limit {ApiMemoryBudget.HeapBytes} bytes")));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
     }
 
     [Fact]

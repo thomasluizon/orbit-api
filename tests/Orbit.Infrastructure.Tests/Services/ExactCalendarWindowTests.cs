@@ -19,7 +19,7 @@ public sealed class ExactCalendarWindowTests(ITestOutputHelper output)
         using var service = new CalendarService(new BaseClientService.Initializer { ApplicationName = "Orbit tests" });
         var method = typeof(GoogleCalendarApi).GetMethod("BuildEventsRequest", BindingFlags.NonPublic | BindingFlags.Static)!;
         var request = (EventsResource.ListRequest)method.Invoke(null,
-            [service, "calendar", null, new CalendarReadWindow(fromAtUtc, toAtUtc)])!;
+            [service, "calendar", null, new CalendarReadWindow(fromAtUtc, toAtUtc), true])!;
         request.TimeMinDateTimeOffset.Should().Be(new DateTimeOffset(fromAtUtc));
         request.TimeMaxDateTimeOffset.Should().Be(new DateTimeOffset(toAtUtc));
         request.SingleEvents.Should().BeTrue();

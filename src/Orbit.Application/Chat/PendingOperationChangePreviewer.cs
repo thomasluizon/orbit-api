@@ -64,6 +64,7 @@ public sealed partial class PendingOperationChangePreviewer(
             arguments = tool is BulkCreateHabitsTool bulk
                 ? bulk.PrepareArguments(arguments)
                 : OptionalToolArguments.OmitOptionalNulls(arguments, tool.GetParameterSchema());
+        arguments = ReminderSwitchArguments.Materialize(operationId, arguments);
         if (await HasMissingSearchAsync(userId, operationId, arguments, cancellationToken))
             return Result.Success<PendingOperationChangePreview?>(null);
         if (RequiresEmojiInference(operationId, arguments))

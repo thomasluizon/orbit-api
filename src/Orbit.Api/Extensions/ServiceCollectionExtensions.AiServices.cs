@@ -33,6 +33,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IHabitDraftGenerator, AiHabitDraftGenerator>();
         builder.Services.AddScoped<HabitSuggestionService>();
         builder.Services.AddScoped<AccountChangeSetService>();
+        builder.Services.AddScoped<ParentResolutionOfferService>();
         builder.Services.AddScoped<IDateInterpretationService, AiDateInterpretationService>();
         builder.Services.AddScoped<IRetrospectiveService, AiRetrospectiveService>();
         builder.Services.AddScoped<IGoalReviewService, AiGoalReviewService>();
@@ -199,7 +200,8 @@ public static partial class ServiceCollectionExtensions
                 sp.GetRequiredService<IAiIntentService>(),
                 sp.GetRequiredService<AiToolRegistry>(),
                 sp.GetRequiredService<ISystemPromptBuilder>(),
-                sp.GetRequiredService<IAgentCatalogService>()));
+                sp.GetRequiredService<IAgentCatalogService>(),
+                sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AiSettings>>().Value.ChangeShape));
         builder.Services.AddScoped<Orbit.Application.Chat.Commands.ChatDataDependencies>(sp =>
             new Orbit.Application.Chat.Commands.ChatDataDependencies(
                 sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Habit>>(),

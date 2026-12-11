@@ -38,7 +38,7 @@ if (args.includes("--write-out")) process.stdout.write(${JSON.stringify(String(h
   const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
     cwd: root, encoding: "utf8", timeout: 5000,
     env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, RENDER_API_KEY: "test-key",
-      GITHUB_REPOSITORY_OWNER: owner, TF_VAR_staging_api_service_id: "srv-image-reseed" },
+      TF_VAR_staging_api_service_id: "srv-image-reseed" },
   })
   assert.ifError(result.error)
   return { ...result, ...JSON.parse(readFileSync(statePath)) }
@@ -54,10 +54,20 @@ test("reseed redeploys the current immutable image without requiring a Git commi
   assert.ok(result.calls.at(-1).includes(`https://api.render.com/v1/services/srv-image-reseed/deploys/${deploy.id}`))
 })
 
+test("reseed redeploys the live image of the owner before a repository transfer", t => {
+  const ref = image.replace(owner.toLowerCase(), "former-owner")
+  const live = { ...deploy, image: { ref } }
+  const result = replay(t, { live: [{ deploy: live }], post: live })
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const posts = result.calls.filter(args => args.includes("POST"))
+  assert.deepEqual(JSON.parse(posts[0][posts[0].indexOf("--data") + 1]), { imageUrl: ref })
+})
+
 test("reseed rejects a mutable image or missing live image before posting", t => {
-  const otherOwner = image.replace(owner.toLowerCase(), "other-owner")
+  const otherRegistry = image.replace("ghcr.io/", "docker.io/")
+  const nested = image.replace("/orbit-api@", "/nested/orbit-api@")
   const prefixOnly = image.replace("/orbit-api@", "/orbit-api-extra@")
-  for (const ref of [`${imageRepository}:main`, otherOwner, prefixOnly, `${image}0`]) {
+  for (const ref of [`${imageRepository}:main`, otherRegistry, nested, prefixOnly, `${image}0`]) {
     const result = replay(t, { live: [{ deploy: { ...deploy, image: { ref } } }] })
     assert.notEqual(result.status, 0, ref)
     assert.equal(result.calls.filter(args => args.includes("POST")).length, 0)
@@ -67,6 +77,13 @@ test("reseed rejects a mutable image or missing live image before posting", t =>
     assert.notEqual(result.status, 0)
     assert.equal(result.calls.filter(args => args.includes("POST")).length, 0)
   }
+})
+
+test("reseed reports the reason that Render gives for a refused deploy", t => {
+  const refused = replay(t, { http: 400, post: { message: "unable to fetch image" } })
+  assert.match(refused.stderr, /answered HTTP 400: unable to fetch image; /)
+  const silent = replay(t, { http: 503, post: {} })
+  assert.match(silent.stderr, /answered HTTP 503: no message; /)
 })
 
 test("reseed rejects queued requests and mismatched image responses without polling", t => {

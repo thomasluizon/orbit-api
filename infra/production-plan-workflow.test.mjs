@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -104,9 +105,8 @@ test('plan role grants only reads with one state object and bounded provider dep
   assert.match(role, /assume_role_policy = data.aws_iam_policy_document.staging_reseed_trust.json/)
   const subjects = oidc.match(/githubusercontent\.com:sub"\s*values\s*=\s*\[([^\]]*)\]/)[1].match(/"[^"]+"/g).map(value => value.slice(1, -1))
   assert.deepEqual(subjects, [
-    'repo:thomasluizon/orbit-api:environment:render-operations',
     'repo:orbit-habits@362779983/orbit-api@1151866757:environment:render-operations',
-  ], 'A transfer after 2026-07-15 moves the repository to the immutable subject with the owner ID and the repository ID')
+  ], 'The role trusts only the immutable subject with the owner ID and the repository ID')
   assert.match(role, /actions\s*=\s*\["s3:GetObject"\]\s*resources\s*=\s*\["arn:aws:s3:::orbit-terraform-state-713285551626\/render\/terraform.tfstate"\]/)
   assert.doesNotMatch(role, /:(?:Put|Delete|Create|Update|Send|Tag|Untag|Attach|Detach|AssumeRole)\w*"/)
   assert.match(role, /kms:ViaService/)
@@ -141,5 +141,32 @@ test('plan credentials grant each read that a targeted refresh makes', () => {
   const identity = oidc.split('  statement {').find(statement => statement.includes('aws_sesv2_email_identity.orbit'))
   for (const action of ['ses:GetEmailIdentity', 'ses:ListTagsForResource']) {
     assert.ok(identity.includes(`"${action}"`), `The SES identity refresh needs ${action}`)
+  }
+})
+test('the scan step runs only with both Sonar variables and names them when one is empty', () => {
+  const step = readFileSync(new URL('../.github/workflows/test.yml', import.meta.url), 'utf8')
+    .split('      - name: SonarScanner Begin\n')[1].split('\n\n')[0]
+  assert.match(step, /SONAR_PROJECT_KEY: \$\{\{ vars\.SONAR_PROJECT_KEY \}\}\n/)
+  assert.match(step, /SONAR_ORGANIZATION: \$\{\{ vars\.SONAR_ORGANIZATION \}\}\n/)
+  const script = step.split('        run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n')
+  const run = (key, organization) => spawnSync('bash', ['-e', '-c', `dotnet() { printf '%s\\n' "$@"; }\n${script}`], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, SONAR_PROJECT_KEY: key, SONAR_ORGANIZATION: organization, SONAR_TOKEN: 'token' },
+  })
+  for (const [key, organization] of [['', ''], ['orbit-habits_orbit-api', ''], ['', 'orbit-habits']]) {
+    const result = run(key, organization)
+    assert.equal(result.status, 1)
+    assert.match(result.stdout, /^::error::.*SONAR_PROJECT_KEY and SONAR_ORGANIZATION/)
+    assert.doesNotMatch(result.stdout, /sonarscanner/)
+  }
+  const result = run('orbit-habits_orbit-api', 'orbit-habits')
+  assert.equal(result.status, 0)
+  assert.match(result.stdout, /^\/k:orbit-habits_orbit-api\n\/o:orbit-habits$/m)
+})
+test('both landing sites build from the organization repository', () => {
+  for (const file of ['production.tf', 'staging.tf']) {
+    const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+    const urls = [...source.matchAll(/repo_url\s*=\s*"([^"]+)"/g)].map(match => match[1])
+    assert.deepEqual(urls, ['https://github.com/orbit-habits/orbit-landing-page'], file)
   }
 })
