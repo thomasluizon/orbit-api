@@ -98,7 +98,8 @@ public sealed class ChangeListCompilerTests
         check.Errors.Select(error => (error.Change, error.Path, error.Code)).Should().Equal(
             ("a", "kind", ChangeListCompiler.UnknownKind), ("b", "id", ChangeListCompiler.DuplicateChange),
             ("c", "arguments", ChangeListCompiler.InvalidArguments), ("d", "kind", ChangeListCompiler.UnknownKind));
-        check.Errors[0].Allowed.Should().Equal(ChangeKinds.All(Registry).Select(tool => tool.Name));
+        check.Errors[0].Allowed.Should().Equal(
+            "bulk_create_habits", "bulk_delete_habits", "bulk_log_habits", "bulk_update_habits", "manage_subscription");
     }
 
     [Fact]
