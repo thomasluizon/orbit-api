@@ -221,10 +221,18 @@ public class EditableHabitStartDateTests
     [InlineData(true)]
     public void ExplicitStart_RejectsUndatedAndOneTimeSchedules(bool general)
     {
-        Habit.Create(new HabitCreateParams(general ? HabitSchedule.General : HabitSchedule.OneTime, Guid.NewGuid(), "Read", null, null, Today, StartDate: Today)).IsFailure.Should().BeTrue();
+        var expected = general ? DomainErrors.GeneralHabitHasStartDate.Code : DomainErrors.OneTimeTaskHasStartDate.Code;
+        Habit.Create(new HabitCreateParams(general ? HabitSchedule.General : HabitSchedule.OneTime, Guid.NewGuid(), "Read", null, null, Today, StartDate: Today)).ErrorCode.Should().Be(expected);
         var habit = Habit.Create(new HabitCreateParams(general ? HabitSchedule.General : HabitSchedule.OneTime, Guid.NewGuid(), "Read", null, null, Today)).Value;
         habit.Update(new HabitUpdateParams(habit.Schedule is HabitSchedule.Flexible or HabitSchedule.General ? habit.Schedule : HabitSchedule.OneTime, "Read", null, null, null, null, false, null,
-            StartDate: Today.AddDays(1), UserToday: Today)).IsFailure.Should().BeTrue();
+            StartDate: Today.AddDays(1), UserToday: Today)).ErrorCode.Should().Be(expected);
+    }
+
+    [Fact]
+    public void ExplicitStart_RejectsTheMinimumDateWithTheInvalidStartCode()
+    {
+        Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, Guid.NewGuid(), "Read", FrequencyUnit.Day, 1, Today, StartDate: DateOnly.MinValue))
+            .ErrorCode.Should().Be(DomainErrors.InvalidStartDate.Code);
     }
 
     [Fact]

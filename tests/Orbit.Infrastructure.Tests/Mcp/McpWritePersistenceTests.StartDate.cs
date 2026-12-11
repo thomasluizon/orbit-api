@@ -68,6 +68,29 @@ public partial class McpWritePersistenceTests
     }
 
     [Fact]
+    public async Task CreateSubHabit_StartDateUnderOneTimeParent_NamesDueDateUntilTheFoldShips()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(null);
+
+        var result = await fixture.Tools.CreateSubHabit(fixture.Principal, fixture.Habit.Id.ToString(), "Pack", startDate: "2026-04-19");
+
+        result.IsError.Should().BeTrue();
+        result.AsText().Should().Contain("takes dueDate, not startDate").And.NotContain("valid calendar date");
+    }
+
+    [Fact]
+    public async Task BulkCreateHabits_NestedStartDateUnderOneTimeParent_NamesDueDateUntilTheFoldShips()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(null);
+
+        var result = await fixture.Tools.BulkCreateHabits(fixture.Principal,
+            """[{"title":"Trip","dueDate":"2026-07-10","subHabits":[{"title":"Pack","startDate":"2026-07-09"}]}]""");
+
+        result.IsError.Should().BeTrue();
+        result.AsText().Should().Contain("takes dueDate, not startDate").And.NotContain("valid calendar date");
+    }
+
+    [Fact]
     public async Task BulkUpdateHabits_StartDateOnOneTimeTask_MovesTheDueDate()
     {
         using var fixture = await StartDateFixture.CreateAsync(null);
