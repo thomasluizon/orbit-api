@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -29,7 +28,7 @@ public sealed class CreateHabitToolStartDateTests
         var prepared = await ((IPreparedIntentTool)tool).PrepareIntentAsync(args, user.Id, default);
 
         prepared.Should().NotBeNull();
-        var executed = await tool.ExecuteAsync(args, user.Id, default);
+        var executed = await tool.ExecuteAsync(prepared!.ExecutionArguments, user.Id, default);
         executed.Success.Should().BeTrue(executed.Error);
         factory.Context.ChangeTracker.Clear();
         var pack = await factory.Context.Habits.AsNoTracking().SingleAsync(h => h.Title == "Pack");
@@ -60,8 +59,10 @@ public sealed class CreateHabitToolStartDateTests
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
         dates.GetUserWeekStartDayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(1);
-        var quota = Substitute.For<IPayGateService>();
-        quota.CanCreateHabits(user.Id, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var config = Substitute.For<IAppConfigService>();
+        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+        var quota = new Orbit.Application.Common.PayGateService(new GenericRepository<Habit>(db), new GenericRepository<User>(db),
+            config, dates, Substitute.For<IFeatureFlagService>());
         var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(
             new GenericRepository<Habit>(db), new GenericRepository<Tag>(db), new GenericRepository<Goal>(db),
             dates, quota, work, configureTransactions: false);
