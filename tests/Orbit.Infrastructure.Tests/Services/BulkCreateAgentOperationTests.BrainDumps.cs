@@ -49,6 +49,29 @@ public sealed partial class BulkCreateAgentOperationTests
             : oneTime ? HabitSchedule.OneTime : HabitSchedule.Recurring);
     }
 
+    [Fact]
+    public async Task BulkCreate_ChildWithOnlyStartDateUnderAWeekdayParent_KeepsTheParentWeekdays()
+    {
+        var parent = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Class", FrequencyUnit.Day, 1,
+            new DateOnly(2026, 3, 23), Days: [DayOfWeek.Monday, DayOfWeek.Wednesday])).Value;
+        _factory.Context.Habits.Add(parent);
+        await _factory.Context.SaveChangesAsync();
+        var arguments = JsonSerializer.SerializeToElement(new
+        {
+            parent_habit_id = parent.Id,
+            habits = new[] { new { title = "Homework", start_date = "2026-03-30" } }
+        });
+        var request = await ConfirmAsync(arguments);
+
+        var result = await _executor.ExecuteAsync(request);
+
+        result.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, _lastAudit?.Error);
+        using var saved = _factory.CreateContext();
+        var child = saved.Habits.Single(habit => habit.ParentHabitId == parent.Id);
+        child.Days.Should().BeEquivalentTo([DayOfWeek.Monday, DayOfWeek.Wednesday]);
+        child.Schedule.Should().Be(HabitSchedule.Recurring);
+    }
+
     [Theory]
     [InlineData("en", "approve")]
     [InlineData("pt-BR", "approve")]

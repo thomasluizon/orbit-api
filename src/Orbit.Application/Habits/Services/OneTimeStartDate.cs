@@ -1,3 +1,5 @@
+using Orbit.Domain.Enums;
+
 namespace Orbit.Application.Habits.Services;
 
 /// <summary>
@@ -10,4 +12,11 @@ internal static class OneTimeStartDate
         startDate is { } start && start != DateOnly.MinValue && (dueDate is null || dueDate == start)
             ? (null, start)
             : (startDate, dueDate);
+
+    /// <summary>
+    /// Applies <see cref="Fold"/> to a top-level habit once its schedule is resolved. A recurring, flexible or general
+    /// habit keeps its start date as sent, so the recurrence anchor meaning and the domain guards stay as they are.
+    /// </summary>
+    public static (DateOnly? StartDate, DateOnly? DueDate) Stored(HabitSchedule schedule, DateOnly? startDate, DateOnly? dueDate) =>
+        schedule == HabitSchedule.OneTime ? Fold(startDate, dueDate) : (startDate, dueDate);
 }
