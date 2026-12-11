@@ -31,7 +31,7 @@ jobs:
       TF_VAR_staging_api_service_id: ${{ vars.STAGING_API_SERVICE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::713285551626:role/orbit-staging-reseed
           aws-region: us-east-2
@@ -52,10 +52,12 @@ jobs:
         run: |
           database_id="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)"
           echo "database_id=${database_id}" >> "$GITHUB_OUTPUT"
-          created_at="$(curl --fail --silent --show-error --max-time 30 \
+          database_json="$(curl --fail --silent --show-error --max-time 30 \
             --header "Authorization: Bearer ${RENDER_API_KEY}" \
-            "https://api.render.com/v1/postgres/${database_id}" \
-            | jq --exit-status --raw-output --arg id "${database_id}" 'select(.id == $id) | .createdAt')"
+            "https://api.render.com/v1/postgres/${database_id}")"
+          created_at="$(jq --exit-status --raw-output --arg id "${database_id}" 'select(.id == $id) | .createdAt' <<< "${database_json}")"
+          expires_at="$(jq --raw-output '.expiresAt // "none"' <<< "${database_json}")"
+          echo "Staging database ${database_id} createdAt ${created_at} expiresAt ${expires_at}" | tee -a "$GITHUB_STEP_SUMMARY"
           age_seconds="$(python3 -c 'from datetime import datetime, timezone; import sys; print(int((datetime.now(timezone.utc) - datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))).total_seconds()))' "${created_at}")"
           if [[ "${{ github.event_name }}" == workflow_dispatch || "${age_seconds}" -ge 2246400 ]]; then
             echo 'replace=true' >> "$GITHUB_OUTPUT"
@@ -81,9 +83,9 @@ jobs:
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Allow runner access for the data backup
-          STAGING_POSTGRES_ID: ${{ steps.age.outputs.database_id }}
+          POSTGRES_ID: ${{ steps.age.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-backup-access
-        run: bash .github/scripts/staging-postgres-access.sh open
+        run: bash .github/scripts/postgres-access.sh open
       - name: Back up staging data
         if: steps.age.outputs.replace == 'true'
         env:
@@ -97,9 +99,9 @@ jobs:
         if: always() && steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Restore operator access after the data backup
-          STAGING_POSTGRES_ID: ${{ steps.age.outputs.database_id }}
+          POSTGRES_ID: ${{ steps.age.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-backup-access
-        run: bash .github/scripts/staging-postgres-access.sh restore
+        run: bash .github/scripts/postgres-access.sh restore
       - name: Replace staging database and refresh its API connection
         id: replace
         if: steps.age.outputs.replace == 'true'
@@ -134,9 +136,9 @@ jobs:
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Allow runner access for migrations
-          STAGING_POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
+          POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-migration-access
-        run: bash .github/scripts/staging-postgres-access.sh open
+        run: bash .github/scripts/postgres-access.sh open
       - name: Restore and verify staging data
         if: steps.age.outputs.replace == 'true'
         env:
@@ -162,9 +164,9 @@ jobs:
         if: always() && steps.replace.outputs.database_id != ''
         env:
           STAGING_RESEED_STEP: Restore operator access after migrations
-          STAGING_POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
+          POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-migration-access
-        run: bash .github/scripts/staging-postgres-access.sh restore
+        run: bash .github/scripts/postgres-access.sh restore
       - name: Deploy the staging API and wait for that deploy
         if: steps.age.outputs.replace == 'true'
         env:
@@ -175,7 +177,9 @@ jobs:
             --get --data-urlencode 'status=live' --data-urlencode 'limit=1' \
             "https://api.render.com/v1/services/${TF_VAR_staging_api_service_id}/deploys" \
             | jq --exit-status --raw-output '.[0].deploy.image.ref | select(type == "string" and length > 0)')"
-          if [[ ! "$image_url" =~ ^ghcr\.io/thomasluizon/orbit-api@sha256:[a-f0-9]{64}$ ]]; then
+          # WHY: the live image keeps the former owner from a repository transfer to the next release, and Render
+          # requires the repository that the service holds: https://api-docs.render.com/reference/create-deploy
+          if [[ ! "$image_url" =~ ^ghcr\.io/[a-z0-9-]+/orbit-api@sha256:[a-f0-9]{64}$ ]]; then
             echo 'Staging reseed requires a live API image pinned by digest' >&2
             exit 1
           fi
@@ -186,7 +190,8 @@ jobs:
             --header 'Content-Type: application/json' --data "$payload" \
             "https://api.render.com/v1/services/${TF_VAR_staging_api_service_id}/deploys")"
           if [[ "$status" != 201 ]]; then
-            echo "Render image deploy request answered HTTP ${status}; check service deploys before rerunning" >&2
+            reason="$(jq --raw-output '.message // empty | gsub("[\r\n]+"; " ")' "$response" 2>/dev/null || true)"
+            echo "Render image deploy request answered HTTP ${status}: ${reason:-no message}; check service deploys before rerunning" >&2
             exit 1
           fi
           deploy_id="$(jq --exit-status --raw-output --arg image "$image_url" \
@@ -215,9 +220,9 @@ jobs:
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Allow runner access for the owner seed
-          STAGING_POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
+          POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-seed-access
-        run: bash .github/scripts/staging-postgres-access.sh open
+        run: bash .github/scripts/postgres-access.sh open
       - name: Seed the owner account
         if: steps.age.outputs.replace == 'true'
         env:
@@ -233,9 +238,21 @@ jobs:
         if: always() && steps.replace.outputs.database_id != ''
         env:
           STAGING_RESEED_STEP: Restore operator access after the owner seed
-          STAGING_POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
+          POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-seed-access
-        run: bash .github/scripts/staging-postgres-access.sh restore
+        run: bash .github/scripts/postgres-access.sh restore
+      - name: Record replacement staging database expiry
+        if: always() && steps.replace.outputs.database_id != ''
+        env:
+          STAGING_RESEED_STEP: Record replacement staging database expiry
+          POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
+        run: |
+          database_json="$(curl --fail --silent --show-error --max-time 30 \
+            --header "Authorization: Bearer ${RENDER_API_KEY}" \
+            "https://api.render.com/v1/postgres/${POSTGRES_ID}")"
+          created_at="$(jq --exit-status --raw-output --arg id "${POSTGRES_ID}" 'select(.id == $id) | .createdAt' <<< "${database_json}")"
+          expires_at="$(jq --raw-output '.expiresAt // "none"' <<< "${database_json}")"
+          echo "Replacement staging database ${POSTGRES_ID} createdAt ${created_at} expiresAt ${expires_at}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Delete local staging data
         if: always()
         env:

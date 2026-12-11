@@ -1,4 +1,5 @@
 using Orbit.Domain.Common;
+using Orbit.Domain.Models;
 
 namespace Orbit.Domain.Entities;
 
@@ -25,9 +26,8 @@ public sealed class OAuthClient : Entity
         ArgumentNullException.ThrowIfNull(redirectUris);
         if (clientName.Length > MaxNameLength || redirectUris.Length is 0 or > 50)
             throw new ArgumentException("A client name and between one and fifty redirect URIs are required.");
-        if (redirectUris.Any(value => !Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            || uri.Scheme != "https" || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0))
-            throw new ArgumentException("Redirect URIs must be HTTPS with no query, fragment or userinfo.");
+        if (redirectUris.Any(value => !OAuthRedirectUri.IsValid(value)))
+            throw new ArgumentException("Redirect URIs must be https, loopback http or a private-use scheme, with no fragment or userinfo.");
         return new OAuthClient { ClientName = clientName, RedirectUris = redirectUris.Distinct(StringComparer.Ordinal).ToArray(), CreatedAtUtc = DateTime.UtcNow };
     }
 }

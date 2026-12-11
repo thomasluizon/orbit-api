@@ -80,8 +80,12 @@ internal static class HabitInvariants
     {
         if (!startDate.HasValue)
             return null;
-        if (startDate == DateOnly.MinValue || isGeneral || frequencyUnit is null)
+        if (startDate == DateOnly.MinValue)
             return DomainErrors.InvalidStartDate;
+        if (isGeneral)
+            return DomainErrors.GeneralHabitHasStartDate;
+        if (frequencyUnit is null)
+            return DomainErrors.OneTimeTaskHasStartDate;
         return endDate < startDate ? DomainErrors.EndDateBeforeStartDate : null;
     }
 

@@ -6,15 +6,31 @@ import { fileURLToPath } from 'node:url'
 export function requireReason(force, reason) {
   if (force && !reason?.trim()) throw new Error('force_unstaged requires a non-empty override_reason')
 }
-export async function requireCI(api, repo, sha) {
+// Tests took 16 minutes on the push run of one release SHA, so the limit holds margin above it.
+// Precedent: https://github.com/lewagon/wait-on-check-action polls the Checks API until the checks end.
+export const CI_WAIT_INTERVAL_MS = 30_000
+export const CI_WAIT_LIMIT_MS = 30 * 60_000
+
+async function findCI(api, repo, sha, workflow) {
+  let pending = false
+  for (let page = 1; ; page++) {
+    const { workflow_runs: runs = [] } = await api(`repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&branch=main&per_page=100&page=${page}`)
+    const qualifying = runs.filter(item => item.head_sha === sha && item.head_branch === 'main' && ['push', 'workflow_dispatch'].includes(item.event))
+    const run = qualifying.find(item => item.status === 'completed' && item.conclusion === 'success')
+    if (run) return { run, pending }
+    pending ||= qualifying.some(item => item.status !== 'completed')
+    if (runs.length < 100) return { run: undefined, pending }
+  }
+}
+export async function requireCI(api, repo, sha, { pause = ms => new Promise(done => setTimeout(done, ms)), intervalMs = CI_WAIT_INTERVAL_MS, limitMs = CI_WAIT_LIMIT_MS } = {}) {
   for (const workflow of ['test.yml', 'guards.yml']) {
-    let run
-    for (let page = 1; ; page++) {
-      const { workflow_runs: runs = [] } = await api(`repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&branch=main&per_page=100&page=${page}`)
-      run = runs.find(item => item.head_sha === sha && item.head_branch === 'main' && ['push', 'workflow_dispatch'].includes(item.event) && item.status === 'completed' && item.conclusion === 'success')
-      if (run || runs.length < 100) break
+    let found = await findCI(api, repo, sha, workflow)
+    for (let waited = 0; !found.run && found.pending && waited < limitMs; waited += intervalMs) {
+      await pause(intervalMs)
+      found = await findCI(api, repo, sha, workflow)
     }
-    if (!run) throw new Error(`Release requires successful ${workflow === 'test.yml' ? 'API Tests' : 'Guards'} (${workflow}) on ${sha}; dispatch test.yml and guards.yml on main at that commit, then rerun the release`)
+    const { run, pending } = found
+    if (!run) throw new Error(`Release requires successful ${workflow === 'test.yml' ? 'API Tests' : 'Guards'} (${workflow}) on ${sha}; dispatch test.yml and guards.yml on main at that commit, then rerun the release${pending ? ` (a run was still in progress after ${limitMs / 60_000} minutes)` : ''}`)
     const checks = await api(`repos/${repo}/check-suites/${run.check_suite_id}/check-runs?per_page=100`)
     if (!checks.check_runs?.some(check => check.head_sha === sha && check.status === 'completed' && check.conclusion === 'success')) throw new Error(`No successful check runs for ${workflow} on ${sha}`)
   }
@@ -37,8 +53,10 @@ export async function productionCommit(api, repo) {
     const deployments = await api(`repos/${repo}/deployments?environment=production&per_page=100&page=${page}`)
     for (const deployment of deployments) {
       if (deployment.environment !== 'production' || deployment.creator?.login !== 'github-actions[bot]') continue
-      const statuses = await api(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`)
-      if (statuses[0]?.state === 'success' && /^[a-f0-9]{40}$/.test(deployment.sha)) return deployment.sha
+      const statuses = await api(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=100`)
+      // GitHub adds `inactive` only to a deployment that had `success`: https://docs.github.com/en/rest/deployments/statuses
+      const current = statuses.find(item => item.state !== 'inactive')
+      if (current?.state === 'success' && /^[a-f0-9]{40}$/.test(deployment.sha)) return deployment.sha
     }
     if (deployments.length < 100) throw new Error('No successful production deployment establishes the migration baseline')
   }

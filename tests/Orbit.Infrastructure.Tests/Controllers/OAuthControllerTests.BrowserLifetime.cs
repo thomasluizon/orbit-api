@@ -38,7 +38,7 @@ public partial class OAuthControllerTests
         if (succeeds)
         {
             result.Should().BeOfType<OkObjectResult>();
-            ExtractRedirectUrl(result).Should().Contain("state=" + state);
+            (await ExtractRedirectUrl(result)).Should().Contain("state=" + state);
             cookie.Should().Contain("max-age=1800");
             _controller.Response.Headers.SetCookie.Last()!.Should().Contain("max-age=1800");
             await _mediator.Received(1).Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>());

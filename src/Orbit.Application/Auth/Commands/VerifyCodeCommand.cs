@@ -42,6 +42,8 @@ public class VerifyCodeCommandHandler(
                 return findResult.PropagateError<LoginResponse>();
 
             var user = findResult.Value;
+            if (TestAccounts.IsPro(email))
+                user.GrantLifetimePro();
             signupPending = user.SignupLanguage is not null && user.SignupCompletedAtUtc is null;
             signupLanguage = user.SignupLanguage ?? request.Language;
             signupReferralCode = user.SignupLanguage is not null ? user.SignupReferralCode : request.ReferralCode;

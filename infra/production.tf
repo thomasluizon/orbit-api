@@ -25,7 +25,7 @@ resource "render_web_service" "production_api" {
 
   runtime_source = {
     image = {
-      image_url = "ghcr.io/thomasluizon/orbit-api"
+      image_url = "ghcr.io/${var.ghcr_owner}/orbit-api"
       digest    = var.production_api_digest
     }
   }
@@ -43,7 +43,7 @@ resource "render_postgres" "production" {
   high_availability_enabled = false
 
   lifecycle {
-    ignore_changes = [database_name, database_user]
+    ignore_changes = [database_name, database_user, ip_allow_list]
     precondition {
       condition     = length(var.production_postgres_ip_allow_list) > 0
       error_message = "Production Postgres requires a non-empty operator IP allow-list."
@@ -67,7 +67,7 @@ resource "render_web_service" "production_web" {
 
   runtime_source = {
     image = {
-      image_url = "ghcr.io/thomasluizon/orbit-web"
+      image_url = "ghcr.io/${var.ghcr_owner}/orbit-web"
       digest    = var.production_web_digest
     }
   }
@@ -76,7 +76,7 @@ resource "render_web_service" "production_web" {
 resource "render_static_site" "landing" {
   environment_id = render_project.orbit.environments["Production"].id
   name           = "orbit-landing"
-  repo_url       = "https://github.com/thomasluizon/orbit-landing-page"
+  repo_url       = "https://github.com/orbit-habits/orbit-landing-page"
   branch         = "main"
   build_command  = "npm ci && npm run build"
   publish_path   = "dist"

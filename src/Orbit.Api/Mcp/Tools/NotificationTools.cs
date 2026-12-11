@@ -149,7 +149,7 @@ public class NotificationTools(IMediator mediator, McpExecutorBridge executorBri
         }
     }
 
-    [McpServerTool(Name = "delete_notification"), Description("Delete a specific notification.")]
+    [McpServerTool(Name = "delete_notification", Destructive = true), Description("Delete a specific notification." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteNotification(
         ClaimsPrincipal user,
         [Description("The notification ID (GUID)")] string notificationId,

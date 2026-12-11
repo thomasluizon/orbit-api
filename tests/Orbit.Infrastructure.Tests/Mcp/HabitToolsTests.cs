@@ -99,7 +99,7 @@ public class HabitToolsTests
             (await _tools.CreateSubHabit(_user, Guid.NewGuid().ToString(), "Reminder",
                 repeatReminder: """{"interval_minutes":480}""")).AsText());
         child.Arguments.GetProperty("repeat_reminder").GetProperty("interval_minutes").GetInt32().Should().Be(480);
-        child.Arguments.GetProperty("reminder_enabled").GetBoolean().Should().BeTrue();
+        child.Arguments.TryGetProperty("reminder_enabled", out _).Should().BeFalse();
         var bulk = await CapturedRequestAsync(async () => (await _tools.BulkCreateHabits(_user,
             """[{"title":"Reminder","repeatReminder":{"interval_minutes":480},"subHabits":[{"title":"Child","repeatReminder":{"interval_minutes":30}}]}]""")).AsText());
         var item = bulk.Arguments.GetProperty("habits")[0];
@@ -1396,5 +1396,37 @@ public class HabitToolsTests
         var result = (await _tools.GetAllHabitLogs(_user, "2026-04-01", "2026-04-07")).AsText();
 
         result.Should().Contain("No logs found");
+    }
+
+    private static readonly Dictionary<string, string> HabitWriteParityExemptions = new(StringComparer.Ordinal)
+    {
+        ["*.habit_id"] = "Chat reuse of a stored habit. MCP update_habit edits a stored habit.",
+        ["*.placement"] = "Chat approval preview choice. MCP create_sub_habit names the parent.",
+        ["*.tag_names"] = "MCP create_tag and assign_tags create and set tags.",
+        ["*.tag_ids"] = "MCP assign_tags sets the tags.",
+        ["*.goal_ids"] = "MCP link_goals_to_habit links the goals.",
+        ["*.parent_habit_id"] = "MCP create_sub_habit and move_habit_parent set the parent.",
+        ["*.sub_habits"] = "MCP bulk_create_habits creates a habit with its sub habits.",
+        ["update_habit.clear_parent"] = "MCP move_habit_parent with no parentId moves the habit to the top level.",
+        ["update_habit.clear_fields"] = "MCP update_habit clears a field with null or an empty array in its own parameter.",
+    };
+
+    [Theory]
+    [InlineData("create_habit", nameof(HabitTools.CreateHabit), typeof(CreateHabitTool))]
+    [InlineData("update_habit", nameof(HabitTools.UpdateHabit), typeof(UpdateHabitTool))]
+    [InlineData("create_sub_habit", nameof(HabitTools.CreateSubHabit), typeof(CreateSubHabitTool))]
+    [InlineData("bulk_create_habits", null, typeof(CreateHabitTool))]
+    public void HabitWriteTool_HasAnMcpParameterForEachOperationField(string operation, string? mcpMethod, Type chatTool)
+    {
+        var parameters = mcpMethod is null
+            ? typeof(McpToolHelpers.BulkHabitItemDto).GetProperties().Select(property => property.Name)
+            : typeof(HabitTools).GetMethod(mcpMethod)!.GetParameters().Select(parameter => parameter.Name!);
+        var tool = (IAiTool)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(chatTool);
+        var fields = JsonSerializer.SerializeToNode(tool.GetParameterSchema())!["properties"]!.AsObject().Select(field => field.Key);
+
+        var missing = fields.Except(parameters.Select(JsonNamingPolicy.SnakeCaseLower.ConvertName))
+            .Where(field => !HabitWriteParityExemptions.ContainsKey($"{operation}.{field}") && !HabitWriteParityExemptions.ContainsKey($"*.{field}"));
+
+        string.Join(", ", missing).Should().BeEmpty("each field of {0} needs an MCP parameter or an exemption with a reason", operation);
     }
 }

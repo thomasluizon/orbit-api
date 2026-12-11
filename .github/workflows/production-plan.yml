@@ -25,6 +25,7 @@ jobs:
       RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_ONLY_API_TOKEN }}
       TF_IN_AUTOMATION: 'true'
+      GHCR_OWNER: ${{ vars.GHCR_OWNER }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::713285551626:role/orbit-production-plan
           aws-region: us-east-2
@@ -52,6 +53,7 @@ jobs:
           test -n "$RENDER_API_KEY"
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$PRODUCTION_PLAN_TFVARS"
+          if [ -n "$GHCR_OWNER" ]; then export TF_VAR_ghcr_owner="${GHCR_OWNER,,}"; fi
           printf '%s' "$PRODUCTION_PLAN_TFVARS" > "$plan_dir/inputs.tfvars.json"
           if ! terraform -chdir=infra init -input=false -no-color > "$plan_dir/init.log" 2>&1; then
             echo '::error::Production plan initialization failed; verify the read-only role and state access'
@@ -61,7 +63,17 @@ jobs:
             -var-file="$plan_dir/inputs.tfvars.json" -out="$plan_dir/production.plan" \
             -target=render_web_service.production_api \
             -target=render_web_service.production_web \
-            -target=render_env_group.production_api > "$plan_dir/plan.log" 2>&1; then
+            -target=render_env_group.production_api \
+            -target=render_static_site.landing \
+            -target=render_static_site.staging_landing \
+            -target=cloudflare_dns_record.existing \
+            -target=cloudflare_dns_record.staging \
+            -target=cloudflare_dns_record.ses_dkim \
+            -target=cloudflare_dns_record.ses_mail_from_mx \
+            -target=cloudflare_dns_record.ses_mail_from_spf \
+            -target=cloudflare_turnstile_widget.orbit \
+            -target=cloudflare_workers_script.staging_assetlinks \
+            -target=cloudflare_workers_route.staging_assetlinks > "$plan_dir/plan.log" 2>&1; then
             echo '::error::Production plan failed; verify scoped provider reads and reviewed input values'
             exit 1
           fi

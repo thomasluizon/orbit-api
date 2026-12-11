@@ -12,8 +12,7 @@ public partial class OAuthController
         var identity = await ResolveClientIdentityAsync(clientId, ct);
         if (identity is null || string.IsNullOrWhiteSpace(identity.ClientName))
             return (null, "invalid_client");
-        return redirectUri is null || (IsRedirectUriAllowed(redirectUri)
-            && identity.RedirectUris.Contains(redirectUri, StringComparer.Ordinal))
+        return redirectUri is null || identity.RedirectUris.Any(registered => OAuthRedirectUri.Matches(registered, redirectUri))
             ? (identity.ClientName, null) : (null, "invalid_redirect_uri");
     }
 

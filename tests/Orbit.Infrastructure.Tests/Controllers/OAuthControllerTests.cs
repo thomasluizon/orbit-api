@@ -71,13 +71,7 @@ public partial class OAuthControllerTests : IDisposable
             ClientId = "test-google-client-id",
             AllowedRedirectUris = ["https://api.useorbit.org/oauth/google/callback"]
         });
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["OAuth:AllowedRedirectUris:0"] = OAuthTestClient.RedirectUri,
-                ["OAuth:AllowedRedirectUris:1"] = "https://claude.com/callback"
-            })
-            .Build();
+        var config = new ConfigurationBuilder().Build();
 
         OAuthTestClient.RegisterWith(_mediator, new GenericRepository<OAuthClient>(_oauthDb.Context), _unitOfWork);
         _controller = new OAuthController(
@@ -143,25 +137,25 @@ public partial class OAuthControllerTests : IDisposable
     [Theory]
     [InlineData("en", "View your routine and progress", "Create and edit your routine")]
     [InlineData("pt-BR", "Ver sua rotina e progresso", "Criar e editar sua rotina")]
-    public void Consent_ListsRequestedScopes_AndPersistsReadOnlyChoice(string language, string readGroup, string writeGroup)
+    public async Task Consent_ListsRequestedScopes_AndPersistsReadOnlyChoice(string language, string readGroup, string writeGroup)
     {
         var (verifier, challenge) = GeneratePkce();
         var ticket = OAuthTestClient.Consent(_authStore, _controller.HttpContext, new ConsentEntry(UserId, challenge, "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, language, [AgentScopes.ReadHabits, AgentScopes.WriteHabits], ClientName: "Claude"));
         var page = (ContentResult)_controller.Consent(ticket);
         page.Content.Should().Contain(AgentScopes.ReadHabits).And.Contain(AgentScopes.WriteHabits).And.Contain("read_only");
         System.Net.WebUtility.HtmlDecode(page.Content).Should().Contain("<details>").And.Contain(readGroup).And.Contain(writeGroup);
-        var grant = (RedirectResult)_controller.GrantConsent(ticket, "read_only");
+        var grant = (RedirectResult)(await _controller.GrantConsent(ticket, "read_only"));
         var code = ExtractQueryParam(grant.Url, "code");
         var entry = _authStore.ExchangeCode(code, verifier, "https://claude.ai/api/mcp/auth_callback");
         entry!.Scopes.Should().Equal(AgentScopes.ReadHabits);
         entry.IsReadOnly.Should().BeTrue();
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(200);
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(200);
     }
 
     [Theory]
     [InlineData("en", "https://claude.ai/api/mcp/auth_callback")]
     [InlineData("pt-BR", "https://claude.ai/api/mcp/auth_callback")]
-    public void Consent_Cancel_ConsumesTicketWithoutIssuingCode_AndPreservesState(string language, string redirectUri)
+    public async Task Consent_Cancel_ConsumesTicketWithoutIssuingCode_AndPreservesState(string language, string redirectUri)
     {
         const string clientState = "estado com espaços & + / ? = % ç";
         OAuthTestClient.Bind(_controller.HttpContext, _authStore, clientState);
@@ -169,7 +163,7 @@ public partial class OAuthControllerTests : IDisposable
             "https://claude.ai/oauth/mcp-oauth-client-metadata", clientState, null, language, ClientName: "Claude"));
         _controller.Request.Headers.AcceptLanguage = language == "en" ? "pt-BR" : "en";
 
-        var redirect = _controller.CancelConsent(ticket).Should().BeOfType<RedirectResult>().Subject;
+        var redirect = (await _controller.CancelConsent(ticket)).Should().BeOfType<RedirectResult>().Subject;
         ExtractQueryParam(redirect.Url, "error").Should().Be("access_denied");
         ExtractQueryParam(redirect.Url, "state").Should().Be(clientState);
         redirect.Url.Should().NotContain("code=");
@@ -179,8 +173,8 @@ public partial class OAuthControllerTests : IDisposable
 
         foreach (var result in new[]
                  {
-                     _controller.CancelConsent(ticket), _controller.GrantConsent(ticket, "requested"),
-                     _controller.GrantConsent(ticket, "read_only"), _controller.Consent(ticket)
+                     (await _controller.CancelConsent(ticket)), (await _controller.GrantConsent(ticket, "requested")),
+                     (await _controller.GrantConsent(ticket, "read_only")), _controller.Consent(ticket)
                  })
         {
             var page = result.Should().BeOfType<ContentResult>().Subject;
@@ -194,14 +188,14 @@ public partial class OAuthControllerTests : IDisposable
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]
-    public void Consent_RequestedGrant_PreservesAllScopesAndNonce(string language)
+    public async Task Consent_RequestedGrant_PreservesAllScopesAndNonce(string language)
     {
         var (verifier, challenge) = GeneratePkce();
         var scopes = new[] { AgentScopes.ReadHabits, AgentScopes.WriteHabits, AgentScopes.DeleteHabits, AgentScopes.ChatInteract };
         var ticket = OAuthTestClient.Consent(_authStore, _controller.HttpContext, new ConsentEntry(UserId, challenge,
             "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "original state & +", "nonce", language, scopes, ClientName: "Claude"));
 
-        var redirect = _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>().Subject;
+        var redirect = (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>().Subject;
         ExtractQueryParam(redirect.Url, "state").Should().Be("original state & +");
         var entry = _authStore.ExchangeCode(ExtractQueryParam(redirect.Url, "code"), verifier,
             "https://claude.ai/api/mcp/auth_callback");
@@ -209,19 +203,19 @@ public partial class OAuthControllerTests : IDisposable
         entry!.Scopes.Should().Equal(scopes);
         entry.IsReadOnly.Should().BeFalse();
         entry.Nonce.Should().Be("nonce");
-        _controller.CancelConsent(ticket).Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(200);
+        (await _controller.CancelConsent(ticket)).Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(200);
         _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(0);
     }
 
     [Theory]
     [InlineData("unknown")]
     [InlineData("cancel")]
-    public void Consent_UnknownAction_DoesNotConsumeTicket(string access)
+    public async Task Consent_UnknownAction_DoesNotConsumeTicket(string access)
     {
         var ticket = OAuthTestClient.Consent(_authStore, _controller.HttpContext, new ConsentEntry(UserId, "challenge",
             "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", ClientName: "Claude"));
 
-        var response = _controller.GrantConsent(ticket, access).Should().BeOfType<BadRequestObjectResult>().Subject;
+        var response = (await _controller.GrantConsent(ticket, access)).Should().BeOfType<BadRequestObjectResult>().Subject;
         JsonSerializer.SerializeToElement(response.Value).GetProperty("error").GetString().Should().Be("invalid_request");
         _authStore.ReadPendingConsent(ticket)!.IsConsumed.Should().BeFalse();
         _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(0);
@@ -230,18 +224,18 @@ public partial class OAuthControllerTests : IDisposable
     [Theory]
     [InlineData("en", "Access allowed", "Return to Claude or your MCP client to continue.")]
     [InlineData("pt-BR", "Acesso permitido", "Volte para o Claude ou seu cliente MCP para continuar.")]
-    public void Consent_RepeatSubmitAndGet_ShowCompletionWithoutCreatingAnotherCode(string language, string title, string body)
+    public async Task Consent_RepeatSubmitAndGet_ShowCompletionWithoutCreatingAnotherCode(string language, string title, string body)
     {
         var (verifier, challenge) = GeneratePkce();
         var ticket = OAuthTestClient.Consent(_authStore, _controller.HttpContext, new ConsentEntry(UserId, challenge,
             "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, language, ClientName: "Claude"));
         _controller.HttpContext.Request.Headers.AcceptLanguage = language == "en" ? "pt-BR" : "en";
 
-        var grant = _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>().Subject;
+        var grant = (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>().Subject;
         var code = ExtractQueryParam(grant.Url, "code");
         _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(1);
 
-        foreach (var result in new[] { _controller.GrantConsent(ticket, "read_only"), _controller.CancelConsent(ticket), _controller.Consent(ticket) })
+        foreach (var result in new[] { (await _controller.GrantConsent(ticket, "read_only")), (await _controller.CancelConsent(ticket)), _controller.Consent(ticket) })
         {
             var page = result.Should().BeOfType<ContentResult>().Subject;
             page.StatusCode.Should().Be(200);
@@ -252,7 +246,7 @@ public partial class OAuthControllerTests : IDisposable
 
         _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(1);
         _authStore.ExchangeCode(code, verifier, "https://claude.ai/api/mcp/auth_callback").Should().NotBeNull();
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(200);
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(200);
         _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(0);
     }
 
@@ -263,7 +257,7 @@ public partial class OAuthControllerTests : IDisposable
     [InlineData(false, false, "pt-BR")]
     [InlineData(true, false, "pt-BR")]
     [InlineData(true, true, "pt-BR")]
-    public void Consent_UnknownOrExpiredTicket_KeepsInvalidRequestPage(bool expired, bool consumed, string language)
+    public async Task Consent_UnknownOrExpiredTicket_KeepsInvalidRequestPage(bool expired, bool consumed, string language)
     {
         _controller.Request.Headers.AcceptLanguage = language;
         var ticket = expired
@@ -273,7 +267,7 @@ public partial class OAuthControllerTests : IDisposable
         if (expired)
         {
             if (consumed)
-                _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+                (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
             _timeProvider.Advance(TimeSpan.FromMinutes(5));
         }
 
@@ -287,23 +281,25 @@ public partial class OAuthControllerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("en", "https://untrusted.example/callback")]
+    [InlineData("en", "javascript:alert(1)")]
     [InlineData("en", "http://claude.ai/callback")]
-    [InlineData("pt-BR", "https://untrusted.example/callback")]
+    [InlineData("en", "https://untrusted.example/callback")]
+    [InlineData("pt-BR", "javascript:alert(1)")]
     [InlineData("pt-BR", "http://claude.ai/callback")]
-    public void Consent_DisallowedRedirect_RejectsGrantAndCancel_EvenAfterConsumption(string language, string redirectUri)
+    [InlineData("pt-BR", "https://untrusted.example/callback")]
+    public async Task Consent_DisallowedRedirect_RejectsGrantAndCancel_EvenAfterConsumption(string language, string redirectUri)
     {
         _controller.Request.Headers.AcceptLanguage = language;
-        foreach (var action in new Func<string, IActionResult>[]
+        foreach (var action in new Func<string, Task<IActionResult>>[]
                  {
                      ticket => _controller.GrantConsent(ticket, "requested"),
                      ticket => _controller.GrantConsent(ticket, "read_only"),
-                     _controller.CancelConsent
+                     ticket => _controller.CancelConsent(ticket)
                  })
         {
             var ticket = OAuthTestClient.Consent(_authStore, _controller.HttpContext, new ConsentEntry(UserId, "challenge", redirectUri,
                 "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, language, ClientName: "Claude"));
-            foreach (var result in new[] { action(ticket), action(ticket) })
+            foreach (var result in new[] { await action(ticket), await action(ticket) })
             {
                 var page = result.Should().BeOfType<ContentResult>().Subject;
                 page.StatusCode.Should().Be(400);
@@ -311,6 +307,19 @@ public partial class OAuthControllerTests : IDisposable
                     .And.Contain(OAuthPageStrings.For(language).InvalidRequestTitle);
             }
         }
+        _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Consent_UnregisteredCallback_AnswersErrorPageAndKeepsTicketUnconsumed()
+    {
+        var ticket = OAuthTestClient.Consent(_authStore, _controller.HttpContext, new ConsentEntry(UserId, "challenge",
+            "https://untrusted.example/callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", ClientName: "Claude"));
+
+        OAuthTestClient.ErrorPage(await _controller.GrantConsent(ticket, "requested"));
+        OAuthTestClient.ErrorPage(await _controller.CancelConsent(ticket));
+
+        _authStore.ReadPendingConsent(ticket)!.IsConsumed.Should().BeFalse();
         _oauthDb.Context.OAuthStates.AsNoTracking().Count(state => state.Kind == "code").Should().Be(0);
     }
 
@@ -423,7 +432,7 @@ public partial class OAuthControllerTests : IDisposable
 
             var response = await _controller.GoogleCallback(pending.GoogleState, "code", null, CancellationToken.None);
 
-            CompleteConsent(response.Should().BeOfType<RedirectResult>().Which.Url!).Should().StartWith("https://claude.ai/api/mcp/auth_callback?code=");
+            (await CompleteConsent(response.Should().BeOfType<RedirectResult>().Which.Url!)).Should().StartWith("https://claude.ai/api/mcp/auth_callback?code=");
             googleUser!.GoogleAccessToken.Should().BeNull();
             traces.Add(calls.ToArray());
         }
@@ -722,11 +731,7 @@ public partial class OAuthControllerTests : IDisposable
     public async Task GoogleStart_RevalidatesTheRequestBeforeAllocating(
         string clientId, string redirectUri, string clientState, string challenge, string method)
     {
-        var result = await _controller.GoogleStart(clientId, redirectUri, clientState, challenge, method);
-        if (redirectUri == OAuthTestClient.RedirectUri && !string.IsNullOrWhiteSpace(clientId))
-            result.Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(400);
-        else
-            result.Should().BeOfType<BadRequestObjectResult>();
+        OAuthTestClient.ErrorPage(await _controller.GoogleStart(clientId, redirectUri, clientState, challenge, method));
     }
 
     [Fact]
@@ -805,7 +810,7 @@ public partial class OAuthControllerTests : IDisposable
         var result = await _controller.GoogleCallback(
             pending.GoogleState, "google-code", null, CancellationToken.None);
 
-        var url = CompleteConsent(result.Should().BeOfType<RedirectResult>().Subject.Url!);
+        var url = await CompleteConsent(result.Should().BeOfType<RedirectResult>().Subject.Url!);
         url.Should().StartWith("https://claude.ai/api/mcp/auth_callback?code=");
         ExtractQueryParam(url, "state").Should().Be("client-state&code=forged");
         url.Should().NotContain("&code=forged");
@@ -910,10 +915,12 @@ public partial class OAuthControllerTests : IDisposable
         page.Content.Should().Contain("/oauth/send-code");
     }
 
-    [Fact]
-    public async Task GoogleCallback_RejectsStoredRedirectUriThatIsNoLongerAllowed()
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://untrusted.example/callback")]
+    public async Task GoogleCallback_RejectsStoredRedirectUriThatIsNoLongerAllowed(string redirectUri)
     {
-        var state = _authStore.TryCreateGoogleRequest("https://claude.ai/oauth/mcp-oauth-client-metadata", "https://evil.example/callback",
+        var state = _authStore.TryCreateGoogleRequest("https://claude.ai/oauth/mcp-oauth-client-metadata", redirectUri,
             "client-state", "mcp-challenge", null,
             "https://api.useorbit.org/oauth/google/callback", "en")!.GoogleState;
         _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>())
@@ -921,7 +928,7 @@ public partial class OAuthControllerTests : IDisposable
 
         var result = await _controller.GoogleCallback(state, "google-code", null, CancellationToken.None);
 
-        result.Should().BeOfType<ContentResult>().Which.StatusCode.Should().Be(400);
+        OAuthTestClient.ErrorPage(result);
         await _mediator.DidNotReceive().Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>());
     }
 
@@ -1003,9 +1010,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        var json = JsonSerializer.Serialize(bad.Value);
-        json.Should().Contain("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Fact]
@@ -1021,7 +1026,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        result.Should().BeOfType<BadRequestObjectResult>();
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Fact]
@@ -1142,7 +1147,7 @@ public partial class OAuthControllerTests : IDisposable
         var json = JsonSerializer.Serialize(ok.Value);
         json.Should().Contain("redirectUrl");
         json.Should().Contain("/oauth/consent?ticket=");
-        ExtractRedirectUrl(result).Should().Contain("claude.ai/api/mcp/auth_callback").And.Contain("state=state-abc");
+        (await ExtractRedirectUrl(result)).Should().Contain("claude.ai/api/mcp/auth_callback").And.Contain("state=state-abc");
     }
 
     [Fact]
@@ -1217,7 +1222,7 @@ public partial class OAuthControllerTests : IDisposable
     {
         var result = await _controller.Token(
             "authorization_code", "nonexistent-code", "verifier-xyz",
-            "https://evil.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
+            "http://evil.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
 
         var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         JsonSerializer.Serialize(bad.Value).Should().Contain("invalid_redirect_uri");
@@ -1331,21 +1336,20 @@ public partial class OAuthControllerTests : IDisposable
     public async Task Register_WithAttackerRedirectUri_ReturnsBadRequest()
     {
         var body = JsonSerializer.Deserialize<JsonElement>(
-            """{"client_name":"Malicious MCP","redirect_uris":["https://attacker.com/callback"]}""");
+            """{"client_name":"Malicious MCP","redirect_uris":["http://attacker.com/callback"]}""");
 
         var result = await _controller.Register(body);
 
         var obj = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         var json = JsonSerializer.Serialize(obj.Value);
         json.Should().Contain("invalid_redirect_uri");
-        json.Should().Contain("not in the allowlist");
     }
 
     [Fact]
     public async Task Register_WithMixedValidAndInvalidRedirectUris_ReturnsBadRequest()
     {
         var body = JsonSerializer.Deserialize<JsonElement>(
-            """{"client_name":"Test","redirect_uris":["https://claude.ai/api/mcp/auth_callback","https://attacker.com/callback"]}""");
+            """{"client_name":"Test","redirect_uris":["https://claude.ai/api/mcp/auth_callback","http://attacker.com/callback"]}""");
 
         var result = await _controller.Register(body);
 
@@ -1367,9 +1371,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        var json = JsonSerializer.Serialize(bad.Value);
-        json.Should().Contain("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Fact]
@@ -1391,7 +1393,7 @@ public partial class OAuthControllerTests : IDisposable
     {
         var result = await _controller.Token(
             "authorization_code", "any-code", "verifier-xyz",
-            "https://attacker.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
+            "http://attacker.com/callback", CancellationToken.None, client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata");
 
         var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         var json = JsonSerializer.Serialize(bad.Value);
@@ -1411,7 +1413,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        result.Should().BeOfType<BadRequestObjectResult>();
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Fact]
@@ -1427,7 +1429,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        result.Should().BeOfType<BadRequestObjectResult>();
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Fact]
@@ -1443,7 +1445,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        result.Should().BeOfType<BadRequestObjectResult>();
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Fact]
@@ -1459,9 +1461,7 @@ public partial class OAuthControllerTests : IDisposable
             CodeChallengeMethod = "S256",
         }));
 
-        var bad = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        var json = JsonSerializer.Serialize(bad.Value);
-        json.Should().Contain("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(result);
     }
 
     [Theory]
@@ -1526,7 +1526,7 @@ public partial class OAuthControllerTests : IDisposable
             "test@example.com", "123456", state,
             "challenge-xyz", "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata");
 
-        var redirectUrl = ExtractRedirectUrl(await _controller.VerifyCode(request, CancellationToken.None));
+        var redirectUrl = await ExtractRedirectUrl(await _controller.VerifyCode(request, CancellationToken.None));
 
         ExtractQueryParam(redirectUrl, "state").Should().Be(state);
         redirectUrl.Should().NotContain("tampered-state");
@@ -1545,7 +1545,7 @@ public partial class OAuthControllerTests : IDisposable
             "test@example.com", "123456", tamperedState,
             "challenge-xyz", "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata");
 
-        var redirectUrl = ExtractRedirectUrl(await _controller.VerifyCode(request, CancellationToken.None));
+        var redirectUrl = await ExtractRedirectUrl(await _controller.VerifyCode(request, CancellationToken.None));
 
         redirectUrl.Should().Contain("state=benign%26code%3Dforged-code");
         redirectUrl.Should().NotContain("&code=forged-code");
@@ -1597,7 +1597,7 @@ public partial class OAuthControllerTests : IDisposable
             "test@example.com", "123456", "state-abc", challenge,
             "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata", Nonce: "verify-nonce-7");
         var code = ExtractQueryParam(
-            ExtractRedirectUrl(await _controller.VerifyCode(request, CancellationToken.None)), "code");
+            await ExtractRedirectUrl(await _controller.VerifyCode(request, CancellationToken.None)), "code");
 
         var tokenResult = await _controller.Token(
             "authorization_code", code, verifier,
@@ -1679,15 +1679,15 @@ public partial class OAuthControllerTests : IDisposable
         return (verifier, challenge);
     }
 
-    private string ExtractRedirectUrl(IActionResult result)
+    private async Task<string> ExtractRedirectUrl(IActionResult result)
     {
         var ok = result.Should().BeOfType<OkObjectResult>().Subject;
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ok.Value));
-        return CompleteConsent(doc.RootElement.GetProperty("redirectUrl").GetString()!);
+        return await CompleteConsent(doc.RootElement.GetProperty("redirectUrl").GetString()!);
     }
 
-    private string CompleteConsent(string url) => url.StartsWith("/oauth/consent", StringComparison.Ordinal)
-        ? ((RedirectResult)_controller.GrantConsent(ExtractQueryParam(url, "ticket"), "requested")).Url
+    private async Task<string> CompleteConsent(string url) => url.StartsWith("/oauth/consent", StringComparison.Ordinal)
+        ? ((RedirectResult)await _controller.GrantConsent(ExtractQueryParam(url, "ticket"), "requested")).Url
         : url;
 
     private static string ExtractQueryParam(string url, string key)

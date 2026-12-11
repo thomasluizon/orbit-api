@@ -19,6 +19,12 @@ public sealed record AiOfferFact(string Id, string Family, string Evidence,
     public ReadBlockMetadata? Source { get; init; }
     public string? SourceKind { get; init; }
     public Guid? PendingOperationId { get; init; }
+    /// <summary>
+    /// The habits that the executed operation skipped for the date of a parent offer. A skip of a past
+    /// occurrence writes no log, so the current check of the offer cannot read it again.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Guid>? SkippedHabitIds { get; init; }
 }
 
 public sealed record QueryReadBlock(string Kind, object Block, ReadBlockMetadata Read);

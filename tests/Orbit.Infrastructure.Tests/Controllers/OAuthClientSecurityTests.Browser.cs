@@ -49,7 +49,7 @@ public partial class OAuthClientSecurityTests
     public async Task UnknownClient_IsRejectedAcrossSignInAndTokenEndpoints(string redirect)
     {
         Error(await _controller.VerifyCode(new("user@example.com", "123456", "state", "challenge", redirect, "x"), default)).Should().Be("invalid_client");
-        Error(await _controller.GoogleStart("x", redirect, "state", "challenge", "S256")).Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(await _controller.GoogleStart("x", redirect, "state", "challenge", "S256"));
         Error(await _controller.Token("authorization_code", "code", "verifier", redirect, default, client_id: "x")).Should().Be("invalid_client");
         _mediator.ReceivedCalls().Should().BeEmpty();
     }
@@ -67,7 +67,6 @@ public partial class OAuthClientSecurityTests
 
     [Theory]
     [InlineData("", "https://claude.ai/api/mcp/auth_callback")]
-    [InlineData("Claude", "https://claude.ai/api/mcp/auth_callback?query=1")]
     [InlineData("Claude", "http://claude.ai/api/mcp/auth_callback")]
     public void Registration_HasValidatorAndDomainGuards(string name, string uri)
     {

@@ -26,6 +26,7 @@ public class SendCodeCommandHandlerTests
     private readonly SendCodeCommandHandler _handler;
     private readonly Microsoft.Extensions.Hosting.IHostEnvironment _environment = ChallengeTestDatabase.Environment();
     private Job? _enqueuedJob;
+    private User? _signedInUser;
 
     private const string SmokeEmail = "smoke@useorbit.org";
     private const string SmokeCode = "428913";
@@ -60,6 +61,37 @@ public class SendCodeCommandHandlerTests
                 }
                 else
                     _backgroundJobClient.Received(1).Create(Arg.Any<Job>(), Arg.Any<IState>());
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", previous);
+        }
+    }
+
+    [Theory]
+    [InlineData("Development", "review@example.com:123456:pro", true)]
+    [InlineData("Staging", "review@example.com:123456:pro", true)]
+    [InlineData("Staging", "review@example.com:123456:PRO", true)]
+    [InlineData("Staging", "review@example.com:123456", false)]
+    [InlineData("Staging", "review@example.com:123456:other", false)]
+    [InlineData("Production", "review@example.com:123456:pro", false)]
+    [InlineData("", "review@example.com:123456:pro", false)]
+    public async Task TestAccountProMark_GrantsLifetimeProAtSignIn_OnlyOutsideProduction(string environmentName, string accounts, bool expectedPro)
+    {
+        var previous = Environment.GetEnvironmentVariable("TEST_ACCOUNTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", accounts);
+            await WithEnv(environmentName, null, null, async () =>
+            {
+                await _handler.Handle(new SendCodeCommand("review@example.com"), CancellationToken.None);
+                var code = environmentName is "Development" or "Staging" ? "123456" : (string)_enqueuedJob!.Args[1];
+
+                var result = await BuildVerifyHandler().Handle(new VerifyCodeCommand("review@example.com", code), CancellationToken.None);
+
+                result.IsSuccess.Should().BeTrue();
+                _signedInUser!.IsLifetimePro.Should().Be(expectedPro);
             });
         }
         finally
@@ -309,7 +341,7 @@ public class SendCodeCommandHandlerTests
     private VerifyCodeCommandHandler BuildVerifyHandler()
     {
         var userRepo = Substitute.For<IAuthUserStore>();
-        userRepo.UpsertAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<User>());
+        userRepo.UpsertAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns(call => _signedInUser = call.Arg<User>());
         var unitOfWork = Substitute.For<IUnitOfWork>();
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<Orbit.Application.Auth.Queries.LoginResponse>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result<Orbit.Application.Auth.Queries.LoginResponse>>>>()(call.Arg<CancellationToken>()));

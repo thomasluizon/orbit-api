@@ -29,10 +29,12 @@ jobs:
         with:
           fetch-depth: 0
       # This step runs the review on the CLAUDE_CODE_OAUTH_TOKEN subscription.
-      # It pins a release commit, because a moving tag is an unpinned dependency.
+      # The SHA freezes the action code, and /pinned freezes the npm release to the version in
+      # package.json at that SHA. The root action can install a newer npm release at run time.
+      # https://github.com/pullfrog/pullfrog/blob/f06b548b3709782e60cb21d47a70bf083c82d783/pinned/entry.ts
       - name: Run agent
         id: claude
-        uses: pullfrog/pullfrog@44b58efe7fe431053c58aafa05e51e190f969685 # v0, release 0.1.130
+        uses: pullfrog/pullfrog/pinned@f06b548b3709782e60cb21d47a70bf083c82d783 # v0, release 0.1.166
         with:
           prompt: ${{ inputs.prompt }}
           model: anthropic/claude-opus-5-5

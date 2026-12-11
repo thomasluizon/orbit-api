@@ -56,7 +56,9 @@ form.addEventListener('submit', (event) => {
             .Select(label => $"<li>{BrandText(label)}</li>"));
         var items = string.Join("", scopes.Select(scope => $"<li><code>{WebUtility.HtmlEncode(scope)}</code></li>"));
         var clientDetails = entry.ClientName is null ? string.Empty
-            : $"<p class=\"body-line\" id=\"oauth-client\">{WebUtility.HtmlEncode(entry.ClientName)} · {WebUtility.HtmlEncode(new Uri(entry.RedirectUri).Host)}</p>";
+            : $"<p class=\"body-line\" id=\"oauth-client\">{WebUtility.HtmlEncode(entry.ClientName)} · {WebUtility.HtmlEncode(HostLine(entry))}</p>";
+        var localWarning = OAuthRedirectUri.IsLocal(entry.RedirectUri)
+            ? $"<p class=\"body-line\" id=\"oauth-local-callback\">{WebUtility.HtmlEncode(LocalCallbackWarning(entry.Language))}</p>" : string.Empty;
         return $$"""
 <!DOCTYPE html>
 <html lang="{{copy.Locale}}">
@@ -65,6 +67,7 @@ form.addEventListener('submit', (event) => {
 {{OAuthPageStyles.Mark}}
 <div class="intro"><h1>{{BrandText(consent.Title)}}</h1><p class="body-line">{{WebUtility.HtmlEncode(consent.Body)}}</p></div>
 {{clientDetails}}
+{{localWarning}}
 <section class="scopes">
 <ul id="permission-groups">{{groups}}</ul>
 <details><summary>{{WebUtility.HtmlEncode(consent.Disclosure)}}</summary><ul>{{items}}</ul></details>
@@ -82,6 +85,19 @@ form.addEventListener('submit', (event) => {
 </script>
 </body></html>
 """;
+    }
+
+    public static string LocalCallbackWarning(string language) => language.StartsWith("pt", StringComparison.OrdinalIgnoreCase)
+        ? "Este acesso volta para um app neste dispositivo. Continue só se foi você que o iniciou."
+        : "This sign-in returns to an app on this device. Continue only if you started it.";
+
+    private static string HostLine(ConsentEntry entry)
+    {
+        var redirect = new Uri(entry.RedirectUri);
+        var redirectHost = redirect.Host.Length > 0 ? redirect.Host : redirect.Scheme + ":";
+        return OAuthClientMetadata.TryParseMetadataUrl(entry.ClientId, out var clientUri)
+            ? $"{clientUri.Host} → {redirectHost}"
+            : redirectHost;
     }
 
     private static string BrandText(string value) => WebUtility.HtmlEncode(value)

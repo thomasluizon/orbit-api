@@ -40,7 +40,8 @@ public class HabitRankingTests
     {
         var user = Guid.NewGuid();
         var from = new DateOnly(2024, 1, 1);
-        var habits = Enumerable.Range(0, 7).Select(i => Logged(user, from, $"Habit {i}")).ToList();
+        var habits = Enumerable.Range(0, 7).Select(i => Logged(user, from, $"Habit {i}"))
+            .OrderByDescending(h => h.Id.ToString("D"), StringComparer.Ordinal).ToList();
         var handler = Handler(habits);
         var first = (await handler.Handle(new GetHabitRankingQuery(user, from, from.AddDays(1), PageSize: 2), default)).Value;
         var all = first.Rows.ToList();

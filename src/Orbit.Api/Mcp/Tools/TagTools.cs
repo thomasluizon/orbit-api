@@ -85,7 +85,7 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "delete_tag"), Description("Delete a tag by ID.")]
+    [McpServerTool(Name = "delete_tag", Destructive = true), Description("Delete a tag by ID." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteTag(
         ClaimsPrincipal user,
         [Description("The tag ID (GUID)")] string tagId,

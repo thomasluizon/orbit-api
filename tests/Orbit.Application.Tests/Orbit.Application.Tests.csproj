@@ -15,7 +15,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="NSubstitute" Version="6.2.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
@@ -45,6 +45,7 @@
     <None Update="Fixtures/ChecklistSaves/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/ProactiveOffers/**/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/GateTenPreviews/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/ChoiceSettlement/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../evals/astra/*.json" Link="Fixtures/AstraDates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

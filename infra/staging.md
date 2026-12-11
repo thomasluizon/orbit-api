@@ -6,6 +6,7 @@
 - [Staging reseed](#staging-reseed)
 - [Staging database access](#staging-database-access)
 - [Staging pinger](#staging-pinger)
+- [Staging App Links Worker](#staging-app-links-worker)
 
 ## Staging web hosts
 
@@ -13,7 +14,7 @@ The staging web app uses `https://app-staging.useorbit.org`. The host `staging.u
 
 ## Staging reseed
 
-The workflow `.github/workflows/staging-reseed.yml` runs daily. It reads the creation time of the Render Postgres database. It replaces the database when the database is at least 26 days old. A manual dispatch replaces the database at once. The plan must change only `render_postgres.staging` and its staging database environment group. The workflow rejects a plan that changes another resource.
+The workflow `.github/workflows/staging-reseed.yml` runs daily. It reads the creation time of the Render Postgres database. It writes the database ID, `createdAt` and `expiresAt` to the job log and the job summary, so an operator can read the expiry without the Render API key. It replaces the database when the database is at least 26 days old. A manual dispatch replaces the database at once. After a replacement, the workflow writes the replacement database ID, `createdAt` and `expiresAt` to the job log and the job summary. The plan must change only `render_postgres.staging` and its staging database environment group. The workflow rejects a plan that changes another resource.
 
 Render allows only one active free Postgres database in a workspace. For this reason the workflow captures the old database before Terraform deletes it. The runner installs `postgresql-client-17` and puts `/usr/lib/postgresql/17/bin` first on the path.
 
@@ -21,7 +22,7 @@ The data helper exports a repeatable-read snapshot. It writes a custom-format `p
 
 After the replacement, the workflow restores the archive in one transaction without the old ownership and grants. It compares the table set and the row counts with the captured counts. A table that is absent, a table that is extra, or a different count fails the job before the migrations, the deploy, and the seed.
 
-Then the workflow runs the migrations that wait to run. It redeploys the live API image by its immutable digest and requires HTTP 201 for the same image. It waits for the deploy to become live. Then it runs the idempotent owner seed, which reuses the copied accounts and sample records.
+Then the workflow runs the migrations that wait to run. It redeploys the live API image by its immutable digest and requires HTTP 201 for the same image. After a repository transfer, that image names `orbit-api` of the former owner until a release succeeds. It waits for the deploy to become live. Then it runs the idempotent owner seed, which reuses the copied accounts and sample records.
 
 The copy holds only the data of the snapshot. Stop the staging evaluation writes and the demo writes during a reseed. The local dump is not a backup, and the workflow deletes it in an `always()` step. A failed restore needs operator recovery before the next replacement.
 
@@ -41,11 +42,11 @@ The reseed workflow adds the public IPv4 `/32` of the runner to the allow list f
 To open local `psql` access, set `RENDER_API_KEY` and run this command from the repository root:
 
 ```sh
-STAGING_POSTGRES_ID="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)" \
-  bash .github/scripts/staging-postgres-access.sh operator-mac
+POSTGRES_ID="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)" \
+  bash .github/scripts/postgres-access.sh operator-mac
 ```
 
-The script needs `curl`, `jq`, and `python3`. It reads the public IPv4 address with `curl -4 https://api.ipify.org`. It replaces each entry that has the description `operator mac` with the new `/32`. It keeps the other entries and reads the list back from Render. Run it again after the address changes. Do not run it while a staging workflow runs, because a Render allow list update replaces the whole list.
+[README.md](README.md#production-database-access) uses the same script for production. The script needs `curl`, `jq`, and `python3`. It reads the public IPv4 address with `curl -4 https://api.ipify.org`. It replaces each entry that has the description `operator mac` with the new `/32`. It keeps the other entries and reads the list back from Render. Run it again after the address changes. Do not run it while a staging workflow runs, because a Render allow list update replaces the whole list.
 
 ## Staging pinger
 
@@ -58,3 +59,13 @@ The Worker sends `manual`, because Cloudflare accepts only `follow` and `manual`
 Use a targeted plan to deploy the Worker. The plan must change only `cloudflare_workers_script.staging_pinger` and `cloudflare_workers_cron_trigger.staging_pinger`. Stop if it includes another resource. The token in `CLOUDFLARE_API_TOKEN` needs the account permission Workers Scripts Write.
 
 The Worker writes a persisted log line for each invocation, with a sampling rate of 100 percent. Open **Workers & Pages > orbit-staging-pinger > Observability** and search for `staging-health-ping`. Each line has `scheduledAt`, `startedAt`, `outcome`, `status`, and `durationMs`. The outcome is `healthy`, `failed`, or `skipped-outside-window`. A failed line has an `error` string. A new cron schedule can need up to 15 minutes to take effect.
+
+## Staging App Links Worker
+
+The Cloudflare Worker `orbit-staging-assetlinks` answers `https://app-staging.useorbit.org/.well-known/assetlinks.json`. Its files are `infra/staging-assetlinks.tf` and `infra/workers/staging-assetlinks.mjs`. The route matches only that path. The live script has no compatibility date, so the resource sets none. A new date redeploys the Worker with other runtime behavior.
+
+The reason is ticket #1367. The staging origin sleeps, so it can fail the Android App Link check. The Worker answers that path from the Cloudflare edge and passes any other request to `fetch(request)`. It sets the header `X-Orbit-Association-Source: static-edge`.
+
+The Worker needs the proxy on the DNS record `app-staging`. Terraform sets `proxied = true` on that record only. Do not turn the proxy off, because the route then stops.
+
+The Worker holds a copy of `apps/web/public/.well-known/assetlinks.json` of orbit-ui-mobile. When that file changes, change the Worker in the same week. The production host `app.useorbit.org` serves the file from Render and needs no Worker.

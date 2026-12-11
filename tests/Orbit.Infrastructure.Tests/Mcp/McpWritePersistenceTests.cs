@@ -93,15 +93,7 @@ public partial class McpWritePersistenceTests
         await db.SaveChangesAsync();
         using var services = Services(db);
         var mediator = services.GetRequiredService<IMediator>();
-        var tools = BackingTools.Select(type => (IAiTool)services.GetRequiredService(type)).ToArray();
-        var catalog = new AgentCatalogService(tools);
-        var policy = Substitute.For<IAgentPolicyEvaluator>();
-        policy.EvaluateAsync(Arg.Any<AgentPolicyEvaluationContext>()).Returns(call => new AgentPolicyDecision(
-            AgentPolicyDecisionStatus.Allowed, catalog.GetCapability(call.Arg<AgentPolicyEvaluationContext>().CapabilityId)!));
-        var executor = new AgentOperationExecutor(catalog, policy, Substitute.For<IAgentAuditService>(),
-            new AgentTargetOwnershipService(db), Substitute.For<IAgentStepUpAuthorizationBridge>(), new AiToolRegistry(tools),
-            Substitute.For<IPendingOperationChangePreviewer>(), Substitute.For<IPendingAgentOperationStore>(),
-            services.GetRequiredService<IUnitOfWork>(), NullLogger<AgentOperationExecutor>.Instance);
+        var executor = Executor(db, services);
         var bridge = new McpExecutorBridge(executor);
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], "test"));
         var habitTools = new HabitTools(mediator, services.GetRequiredService<IUserDateService>(), bridge);

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Orbit.Api.OAuth;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Services;
+using Orbit.Domain.Models;
 
 namespace Orbit.Api.Controllers;
 
@@ -17,15 +18,16 @@ public partial class OAuthController
         [FromQuery] string? nonce = null, [FromQuery] string? scope = null)
     {
         if (string.IsNullOrWhiteSpace(client_id) || client_id.Length > 1024 || string.IsNullOrEmpty(state) || state.Length > 2048
-            || string.IsNullOrEmpty(code_challenge) || code_challenge.Length > 128 || code_challenge_method != "S256"
-            || !IsRedirectUriAllowed(redirect_uri))
+            || string.IsNullOrEmpty(code_challenge) || code_challenge.Length > 128 || code_challenge_method != "S256")
             return BadRequest();
+        if (!OAuthRedirectUri.IsValid(redirect_uri))
+            return InvalidGoogleState();
         var scopes = RequestedScopes(scope);
         if (scopes is null)
             return BadRequest(new { error = "invalid_scope" });
         var client = await ValidateClientAsync(client_id, redirect_uri, HttpContext.RequestAborted);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
         var browserSecret = BrowserSecret(state);
         if (browserSecret is null)
             return BadRequest(new { error = MissingStateError });
@@ -51,11 +53,13 @@ public partial class OAuthController
         if (result.IsFailure)
             return Unauthorized();
         var context = JsonSerializer.Deserialize<ConsentEntry>(result.Value.Request.McpContext!);
-        if (context is null || !IsRedirectUriAllowed(context.RedirectUri))
+        if (context is null)
             return Unauthorized();
+        if (!OAuthRedirectUri.IsValid(context.RedirectUri))
+            return InvalidGoogleState();
         var client = await ValidateClientAsync(context.ClientId, context.RedirectUri, cancellationToken);
         if (client.Error is not null)
-            return BadRequest(new { error = client.Error });
+            return InvalidGoogleState();
         if (IsBrowserBound(context.State, context.BrowserBindingHash))
             RenewBrowser(context.State, Request.Cookies[CookieName(context.State)]!);
         var ticket = authStore.CreatePendingConsent(context with { UserId = result.Value.Login.UserId, ClientName = client.ClientName });

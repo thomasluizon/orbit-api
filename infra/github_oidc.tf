@@ -18,7 +18,9 @@ data "aws_iam_policy_document" "staging_reseed_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:thomasluizon/orbit-api:environment:render-operations"]
+      values = [
+        "repo:orbit-habits@362779983/orbit-api@1151866757:environment:render-operations",
+      ]
     }
   }
 }
@@ -113,6 +115,10 @@ data "aws_iam_policy_document" "production_plan" {
   statement {
     actions   = ["ses:GetConfigurationSet", "ses:ListTagsForResource"]
     resources = [for stream in ["transactional", "marketing"] : "arn:aws:ses:us-east-2:713285551626:configuration-set/orbit-${stream}"]
+  }
+  statement {
+    actions   = ["ses:GetEmailIdentity", "ses:ListTagsForResource"]
+    resources = [for identity in aws_sesv2_email_identity.orbit : identity.arn]
   }
   statement {
     actions   = ["sns:GetTopicAttributes", "sns:ListTagsForResource"]

@@ -24,9 +24,11 @@ public partial class PushNotificationService(
     HttpClient httpClient,
     IApnsPushSender apnsSender,
     IWnsPushSender wnsSender,
-    IOptions<PushDeliverySettings>? deliverySettings = null) : IPushNotificationService, IDisposable
+    IOptions<PushDeliverySettings>? deliverySettings = null,
+    TimeProvider? timeProvider = null) : IPushNotificationService, IDisposable
 {
     private readonly object _authenticationGate = new();
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly PushDeliverySettings _deliverySettings = deliverySettings?.Value ?? new();
     private readonly Lazy<PushServiceClient> _webPush = new(() => new PushServiceClient(httpClient)
     {
@@ -95,8 +97,8 @@ public partial class PushNotificationService(
         {
             var sub = send.Subscription;
             var d = send.Delivery;
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(AttemptTimeout);
+            using var attemptTimeout = new CancellationTokenSource(AttemptTimeout, _time);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, attemptTimeout.Token);
             bool success;
             try
             {
@@ -257,7 +259,7 @@ public partial class PushNotificationService(
             if (outcome != WebPushAttemptOutcome.Retry)
                 return false;
 
-            await Task.Delay(BaseDelayMs << attempt, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(BaseDelayMs << attempt), _time, ct);
         }
         return false;
     }
@@ -275,8 +277,8 @@ public partial class PushNotificationService(
     {
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(AttemptTimeout);
+            using var attemptTimeout = new CancellationTokenSource(AttemptTimeout, _time);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, attemptTimeout.Token);
             Task delivery;
             lock (_authenticationGate)
                 delivery = client.RequestPushMessageDeliveryAsync(pushSub, message, deadline.Token);

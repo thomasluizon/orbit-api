@@ -36,7 +36,6 @@ jobs:
         if: steps.inputs.outputs.docker == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Pull request runs read the layer cache that main writes and never write one.
       - name: Build the API image
         if: steps.inputs.outputs.docker == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -46,8 +45,6 @@ jobs:
           load: true
           provenance: false
           tags: orbit-api-bundle-test
-          cache-from: type=gha,scope=api-image
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,scope=api-image,mode=max' || '' }}
 
       - name: Run the migration bundle
         if: steps.inputs.outputs.docker == 'true'
@@ -88,6 +85,8 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      barrier: ${{ steps.barrier.outcome }}
     services:
       postgres:
         image: postgres:17
@@ -104,8 +103,8 @@ jobs:
           --health-retries 5
 
     steps:
-      # The full history serves RollingMigrationGateTests (it reads the default remote branch)
-      # and the SonarCloud new-code blame.
+      # The full history serves RollingMigrationGateTests (it reads the base branch) and the
+      # SonarCloud new-code blame. It also holds origin/<base> for the migration guards.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -113,6 +112,29 @@ jobs:
       - name: Select the inputs that changed
         id: inputs
         run: bash .github/scripts/changed-inputs.sh tests
+
+      - name: Fail on edits to applied migrations
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          violations=$(git diff --name-status --diff-filter=MDR "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/**' ':(glob,exclude)**/*ModelSnapshot.cs')
+          if [ -n "$violations" ]; then
+            echo "::error::An already-applied EF migration was modified, deleted, or renamed. Migrations are append-only: add a NEW migration instead of editing an existing one (the ModelSnapshot is the only file EF regenerates)."
+            echo "$violations"
+            exit 1
+          fi
+          echo "OK: no applied migration was edited."
+
+      - name: Fail on non-idempotent raw index SQL in new migrations
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          echo "Changed migration files:"
+          git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs'
+          git diff --name-only -z --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs' \
+            | xargs -0 --no-run-if-empty python3 .github/scripts/check_migration_idempotency.py
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -164,13 +186,19 @@ jobs:
         continue-on-error: true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: |
+          if [ -z "$SONAR_PROJECT_KEY" ] || [ -z "$SONAR_ORGANIZATION" ]; then
+            echo "::error::SonarCloud scan not started. Set the repository variables SONAR_PROJECT_KEY and SONAR_ORGANIZATION."
+            exit 1
+          fi
           dotnet sonarscanner begin \
-            /k:"thomasluizon_orbit-api" \
-            /o:"thomasluizon" \
+            /k:"${SONAR_PROJECT_KEY}" \
+            /o:"${SONAR_ORGANIZATION}" \
             /d:sonar.token="${SONAR_TOKEN}" \
             /d:sonar.cs.opencover.reportsPaths="**/coverage.opencover.xml" \
-            /d:sonar.javascript.lcov.reportPaths="coverage/web-plan.lcov,coverage/staging-pinger.lcov,coverage/production-plan.lcov" \
+            /d:sonar.javascript.lcov.reportPaths="coverage/infra.lcov" \
             /d:sonar.exclusions="tools/**,**/Migrations/**,**/bin/**,**/obj/**,**/OAuth/OAuthLoginPage.cs,**/Email/Templates/**,**/bench/**" \
             /d:sonar.cpd.exclusions="**/Chat/Tools/Implementations/CreateHabitTool.cs,**/Chat/Tools/Implementations/UpdateHabitTool.cs,**/Services/AgentCatalogService.UserDataCatalog.cs,**/Services/SlipAlertSchedulerService.cs,**/Services/ProactiveCheckinSchedulerService.cs" \
             /d:sonar.coverage.exclusions="**/Program.cs,**/Extensions/ServiceCollectionExtensions*.cs,**/Extensions/WebApplicationExtensions.cs,**/Middleware/**,**/OpenApi/**,**/OAuth/**,**/Persistence/OrbitDbContext.cs,**/Persistence/OrbitDbContextFactory.cs,**/Persistence/GenericRepository.cs,**/Persistence/UnitOfWork.cs,**/Persistence/AccountResetRepository.cs,**/Configuration/**,**/Services/ReminderSchedulerService.cs,**/Services/SlipAlertSchedulerService.cs,**/Services/GoalDeadlineNotificationService.cs,**/Services/HabitDueDateAdvancementService.cs,**/Services/DataEncryptionMigrationService.cs,**/Services/PushNotificationService.cs,**/Services/AccountDeletionService.cs,**/Services/GoogleTokenService.cs,**/Services/BackgroundServiceHealthCheck.cs,**/Services/StripeCouponRewardService.cs,**/Services/StripeBillingService.cs,**/Services/GooglePlayBillingService.cs,**/Services/Calendar/**,**/AI/AiCompletionClient.cs,**/AI/AudioTranscriptionService.cs,**/Services/GeoLocationService.cs,**/BackgroundJobs/HangfireRecurringJobRegistrar.cs,**/Orbit.Analyzers/**,**/Orbit.Analyzers.CodeFixes/**,**/.github/**,**/bench/**,**/Profile/Models/PublicProfileSettings.cs"
@@ -178,6 +206,14 @@ jobs:
       # Roslyn ORBIT0001..0005 are silent in local builds and fail here.
       - name: Build
         run: dotnet build --no-restore
+
+      # orbit-drive reads this step name. The repository case of the rolling gate runs only here, because it returns early without a base.
+      - name: Require deployment barriers for schema contractions
+        id: barrier
+        if: github.event_name == 'pull_request' && steps.inputs.outputs.tests == 'true'
+        env:
+          ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
+        run: dotnet test tests/Orbit.Infrastructure.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
 
       - name: Fail if committed OpenAPI documents are stale
         run: python3 .github/scripts/openapi_artifacts.py freshness
@@ -215,9 +251,7 @@ jobs:
         run: |
           npm ci --prefix infra --ignore-scripts
           mkdir -p coverage
-          node --experimental-test-coverage --test --test-coverage-include=infra/check-web-plan.mjs --test-reporter=lcov --test-reporter-destination=coverage/web-plan.lcov infra/check-web-plan.test.mjs
-          node --experimental-test-coverage --test --test-coverage-include=infra/check-production-plan.mjs --test-reporter=lcov --test-reporter-destination=coverage/production-plan.lcov infra/check-production-plan.test.mjs
-          node --experimental-test-coverage --test --test-coverage-include=infra/workers/staging-pinger.mjs --test-coverage-include=infra/workers/production-health.mjs --test-reporter=lcov --test-reporter-destination=coverage/staging-pinger.lcov infra/staging-pinger.test.mjs infra/production-health.test.mjs
+          node --experimental-test-coverage --test '--test-coverage-include=infra/**/*.mjs' --test-reporter=lcov --test-reporter-destination=coverage/infra.lcov --test-reporter=spec --test-reporter-destination=stdout infra/*.test.mjs
 
       - name: SonarScanner End
         continue-on-error: true
@@ -239,77 +273,19 @@ jobs:
           path: ~/.sonar/cache
           key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
 
+  # orbit-drive parks a barrier failure for the owner only under this job name and step name. The job starts only after that failure.
+  # https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs
   migration-guard:
     name: Guard Migrations
+    needs: unit-tests
+    if: ${{ !cancelled() && needs.unit-tests.outputs.barrier == 'failure' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Diffs HEAD against github.base_ref, which is empty on a push event.
-    if: github.event_name == 'pull_request'
-
+    timeout-minutes: 2
     steps:
-      # fetch-depth 0 fetches every branch, so origin/<base> is present.
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Fail on edits to applied migrations
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          violations=$(git diff --name-status --diff-filter=MDR "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/**' ':(glob,exclude)**/*ModelSnapshot.cs')
-          if [ -n "$violations" ]; then
-            echo "::error::An already-applied EF migration was modified, deleted, or renamed. Migrations are append-only: add a NEW migration instead of editing an existing one (the ModelSnapshot is the only file EF regenerates)."
-            echo "$violations"
-            exit 1
-          fi
-          echo "OK: no applied migration was edited."
-
-      - name: Fail on non-idempotent raw index SQL in new migrations
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          echo "Changed migration files:"
-          git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs'
-          git diff --name-only -z --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs' \
-            | xargs -0 --no-run-if-empty python3 .github/scripts/check_migration_idempotency.py
-
-      - name: Detect rolling migration contract inputs
-        id: contract-inputs
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- \
-            ':(glob)**/Migrations/*.cs' \
-            .github/migration-contracts.json \
-            .github/migration-locks.json \
-            tests/Orbit.Infrastructure.Tests/Persistence/MigrationLockGate.cs \
-            tests/Orbit.Infrastructure.Tests/Persistence/MigrationLockGateTests.cs \
-            tests/Orbit.Infrastructure.Tests/Persistence/RollingMigrationGate.cs \
-            tests/Orbit.Infrastructure.Tests/Persistence/RollingMigrationGateTests.cs | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No migration or deployment barrier changed; the rolling contract gate has nothing to check."
-          fi
-
-      - name: Setup .NET for rolling migration contracts
-        if: steps.contract-inputs.outputs.changed == 'true'
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Restore the NuGet package cache
-        if: steps.contract-inputs.outputs.changed == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
-          restore-keys: nuget-${{ runner.os }}-
-
       - name: Require deployment barriers for schema contractions
-        if: steps.contract-inputs.outputs.changed == 'true'
-        env:
-          ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
-        run: dotnet test tests/Orbit.Infrastructure.Tests --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
+        run: |
+          echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
+          exit 1
 
   openapi-breaking:
     name: OpenAPI Breaking-Change Gate

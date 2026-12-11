@@ -28,7 +28,8 @@ public class AiBlockAnswerReplayMigrationTests
         foreach (var model in new[] { migration.TargetModel, snapshot.Model })
         {
             model.FindEntityType(typeof(OwedSubscriptionCancellation).FullName!).Should().NotBeNull();
-            model.FindEntityType("Orbit.Domain.Entities.IssuedAstraBlock")!
+            (model.FindEntityType(typeof(IssuedAiBlock).FullName!)
+                ?? model.FindEntityType("Orbit.Domain.Entities.IssuedAstraBlock"))!
                 .FindProperty(nameof(IssuedAiBlock.AnswerJson)).Should().NotBeNull();
         }
     }

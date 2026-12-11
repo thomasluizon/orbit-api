@@ -65,16 +65,10 @@ public partial class BulkLogHabitsCommandHandler(
             var habitMap = await BulkHabitLoader.LoadHabitsWithRecentLogsAsync(
                 habitRepository, habitLogRepository, request.Items.Select(i => i.HabitId), request.UserId, today, weekStartDay, ct);
             using var batchScope = new HabitLogBatchReadScope(request.UserId, habitMap);
-            var parentBatch = habitRepository is ITrackedEntityLookup<Habit>
-                ? new BadHabitParentSlipBatch(habitMap, habitRepository, habitLogRepository,
-                    request.Items.Select(item => item.Date ?? today).Where(date => date <= today
-                        && date >= today.AddDays(-AppConstants.DefaultOverdueWindowDays)).ToArray(), weekStartDay)
-                : null;
             var dueDateResolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId,
                 habitLogRepository, habitMap.Values, today.AddDays(-AppConstants.DefaultOverdueWindowDays), ct);
             var previousStreak = (await services.UserStreakService.CalculateAsync(request.UserId, ct))?.CurrentStreak ?? 0;
             var currentStreak = previousStreak;
-            var derivedParentIds = new HashSet<Guid>();
 
             for (int i = 0; i < request.Items.Count; i++)
             {
@@ -92,22 +86,6 @@ public partial class BulkLogHabitsCommandHandler(
                         habitMap,
                         dueDateResolution,
                         ct);
-                    if (result.Status == BulkItemStatus.Success && result.LogId is not null)
-                    {
-                        var parentLogs = await BadHabitParentSlipService.LogAsync(
-                            habitMap[item.HabitId], targetDate, today, weekStartDay, habitRepository, ct, parentBatch);
-                        if (parentLogs.IsFailure)
-                        {
-                            results.Add(new BulkLogItemResult(i, BulkItemStatus.Failed, item.HabitId,
-                                Error: parentLogs.Error, ErrorCode: parentLogs.ErrorCode));
-                            continue;
-                        }
-                        foreach (var derivedLog in parentLogs.Value)
-                        {
-                            await habitLogRepository.AddAsync(derivedLog, ct);
-                            derivedParentIds.Add(derivedLog.HabitId);
-                        }
-                    }
                     results.Add(result);
                 }
                 catch (Exception ex)
@@ -137,7 +115,7 @@ public partial class BulkLogHabitsCommandHandler(
                 .ToHashSet();
             await goalCompletionService.SyncDerivedGoalsAsync(request.UserId, goalIds, today, cancellationToken: ct);
 
-            var loggedHabitIds = changedHabitIds.Union(derivedParentIds).ToList();
+            var loggedHabitIds = changedHabitIds.ToList();
             if (loggedHabitIds.Count > 0)
             {
                 try

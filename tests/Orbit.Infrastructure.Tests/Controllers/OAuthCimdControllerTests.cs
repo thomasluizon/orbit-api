@@ -31,7 +31,7 @@ using Orbit.Infrastructure.Tests.Services;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class OAuthCimdControllerTests : IDisposable
+public partial class OAuthCimdControllerTests : IDisposable
 {
     private const string ClientId = OAuthClientMetadataServiceTests.ClientId;
     private const string RedirectUri = "https://claude.ai/api/mcp/auth_callback";
@@ -96,7 +96,7 @@ public class OAuthCimdControllerTests : IDisposable
         var consent = _controller.Consent(ticket).Should().BeOfType<ContentResult>().Subject;
         if (!dcr)
             consent.Content.Should().Contain("Claude · claude.ai");
-        var granted = _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>().Subject;
+        var granted = (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>().Subject;
         var code = QueryHelpers.ParseQuery(new Uri(granted.Url).Query)["code"].ToString();
         var token = (await _controller.Token("authorization_code", code, Verifier, RedirectUri, default, client_id: clientId))
             .Should().BeOfType<OkObjectResult>().Subject;
@@ -128,7 +128,7 @@ public class OAuthCimdControllerTests : IDisposable
             .Should().BeOfType<RedirectResult>().Subject;
         var ticket = QueryHelpers.ParseQuery(new Uri("https://api.useorbit.org" + callback.Url).Query)["ticket"].ToString();
         _store.ReadPendingConsent(ticket)!.Entry.ClientName.Should().Be("Claude");
-        var granted = _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>().Subject;
+        var granted = (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>().Subject;
         var code = QueryHelpers.ParseQuery(new Uri(granted.Url).Query)["code"].ToString();
         (await _controller.Token("authorization_code", code, Verifier, RedirectUri, default, client_id: ClientId))
             .Should().BeOfType<OkObjectResult>();
@@ -150,9 +150,9 @@ public class OAuthCimdControllerTests : IDisposable
     public async Task SignInEntryPoints_RejectUnlistedRedirectBeforeAuthentication()
     {
         const string unlisted = "https://claude.ai/unlisted";
-        Error(await Authorize(ClientId, unlisted)).Should().Be("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(await Authorize(ClientId, unlisted));
         Error(await Verify(ClientId, unlisted)).Should().Be("invalid_redirect_uri");
-        Error(await _controller.GoogleStart(ClientId, unlisted, "state", Challenge(), "S256")).Should().Be("invalid_redirect_uri");
+        OAuthTestClient.ErrorPage(await _controller.GoogleStart(ClientId, unlisted, "state", Challenge(), "S256"));
         await _mediator.DidNotReceive().Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>());
         _db.Context.OAuthStates.Where(state => state.Kind != "browser").Should().BeEmpty();
     }
@@ -168,25 +168,17 @@ public class OAuthCimdControllerTests : IDisposable
     }
 
     [Fact]
-    public async Task MetadataRedirectOutsideServerAllowlist_IsRejected()
-    {
-        _handler.Body = _handler.Body.Replace(RedirectUri, "https://claude.ai/unlisted");
-        Error(await Authorize(ClientId, "https://claude.ai/unlisted")).Should().Be("invalid_redirect_uri");
-        _db.Context.OAuthStates.Where(state => state.Kind != "browser").Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task Authorize_RejectsDocumentClientIdMismatch()
     {
         _handler.Body = _handler.Body.Replace(ClientId, ClientId + "/");
-        Error(await Authorize()).Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(await Authorize());
     }
 
     [Fact]
     public async Task Authorize_RejectsOversizedDocument()
     {
         _handler.Body += new string(' ', OAuthClientMetadataService.MaxDocumentBytes);
-        Error(await Authorize()).Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(await Authorize());
     }
 
     [Fact]
@@ -194,7 +186,7 @@ public class OAuthCimdControllerTests : IDisposable
     {
         using var handler = OAuthMetadataNetwork.CreateHandler();
         _httpClients.CreateClient(OAuthClientMetadataService.HttpClientName).Returns(_ => new HttpClient(handler, false));
-        Error(await Authorize("https://127.0.0.1/client.json")).Should().Be("invalid_client");
+        OAuthTestClient.ErrorPage(await Authorize("https://127.0.0.1/client.json"));
     }
 
     [Fact]

@@ -9,8 +9,10 @@ using Google.Apis.Auth.OAuth2;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -87,12 +89,18 @@ public sealed partial class PushNotificationServiceTests
         await SeedWebPushSubscription("https://fcm.googleapis.com/sub/live-one");
         await SeedWebPushSubscription("https://fcm.googleapis.com/sub/live-two");
         var handler = new HangingPushHandler();
-        var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings), NullLogger<PushNotificationService>.Instance,
+        var time = new ArmedClock();
+        var log = new DeliveryLog();
+        var settings = new PushDeliverySettings { AttemptTimeoutSeconds = 1, Concurrency = 3 };
+        var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings), log,
             new HttpClient(handler), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(),
-            Options.Create(new PushDeliverySettings { AttemptTimeoutSeconds = 1, Concurrency = 3 }));
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        (await service.TrySendToUserAsync(_userId, "Title", "Body")).Should().BeTrue();
-        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+            Options.Create(settings), time);
+        var send = service.TrySendToUserAsync(_userId, "Title", "Body");
+        await handler.HangStarted.Task.WaitAsync(HangGuard);
+        for (var i = 0; i < 2; i++) (await log.Sent.WaitAsync(HangGuard)).Should().BeTrue();
+        await time.WhenArmed(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds), count: 3 * 2);
+        time.Advance(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
+        (await send.WaitAsync(HangGuard)).Should().BeTrue();
         handler.Calls.Should().Be(3);
         (await _dbContext.PushSubscriptions.CountAsync()).Should().Be(3);
     }
@@ -174,21 +182,27 @@ public sealed partial class PushNotificationServiceTests
         for (var i = 0; i < 500; i++)
             _dbContext.PushSubscriptions.Add(PushSubscription.Create(_userId, $"token-{i}", "fcm", "auth").Value);
         await _dbContext.SaveChangesAsync();
-        var wire = new ConcurrentPushHandler { Latency = TimeSpan.FromMilliseconds(30) };
+        var time = new ArmedClock();
+        var wire = new ConcurrentPushHandler { Latency = TimeSpan.FromMilliseconds(35), Time = time };
         var settings = new PushDeliverySettings { Concurrency = 8, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
         {
             Credential = GoogleCredential.FromAccessToken("test-access-token"),
             ProjectId = "test-project",
-            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, wire)
+            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, wire, time)
         });
         try
         {
             using var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings), NullLogger<PushNotificationService>.Instance,
-                new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings));
-            (await service.TrySendToUserAsync(_userId, "Title", "Body")).Should().BeTrue();
+                new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings), time);
+            var begin = time.GetUtcNow();
+            var send = service.TrySendToUserAsync(_userId, "Title", "Body");
+            await DriveSendsAsync(time, wire, total: 500, perWave: 8);
+            (await send.WaitAsync(HangGuard)).Should().BeTrue();
+            (time.GetUtcNow() - begin).Should().BeGreaterThan(TimeSpan.FromSeconds(2));
             wire.Calls.Should().Be(500);
             wire.Completed.Should().Be(500);
+            time.ArmedCount(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds)).Should().Be(500);
             wire.Peak.Should().BeLessThanOrEqualTo(8);
             (await _dbContext.PushSubscriptions.CountAsync()).Should().Be(500);
         }
@@ -205,29 +219,32 @@ public sealed partial class PushNotificationServiceTests
             PushSubscription.Create(_userId, "live", "fcm", "auth").Value);
         await _dbContext.SaveChangesAsync();
         var wire = new BlockingFcmHandler();
+        var time = new ArmedClock();
         var settings = new PushDeliverySettings { Concurrency = 1, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
         {
             Credential = GoogleCredential.FromAccessToken("test-access-token"),
             ProjectId = "test-project",
-            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, wire)
+            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, wire, time)
         });
         try
         {
             using var cancellation = new CancellationTokenSource();
             using var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings), NullLogger<PushNotificationService>.Instance,
-                new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings));
+                new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings), time);
             var send = service.TrySendToUserAsync(_userId, "Title", "Body", cancellationToken: cancellation.Token);
-            await wire.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await wire.Started.Task.WaitAsync(HangGuard);
             if (cancelCaller)
             {
                 cancellation.Cancel();
-                var observe = async () => await send;
+                var observe = async () => await send.WaitAsync(HangGuard);
                 await observe.Should().ThrowAsync<OperationCanceledException>();
             }
             else
             {
-                (await send).Should().BeTrue();
+                await time.WhenArmed(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
+                time.Advance(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
+                (await send.WaitAsync(HangGuard)).Should().BeTrue();
                 wire.LiveDeliveries.Should().Be(1);
             }
             wire.HangingAttempts.Should().Be(1);
@@ -241,22 +258,25 @@ public sealed partial class PushNotificationServiceTests
     {
         _dbContext.PushSubscriptions.Add(PushSubscription.Create(_userId, "body-stalls", "fcm", "auth").Value);
         await _dbContext.SaveChangesAsync();
-        var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new SlowFcmContent()
-        });
+        var time = new ArmedClock();
+        var content = new SlowFcmContent(time);
+        var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         var settings = new PushDeliverySettings { Concurrency = 1, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
         {
             Credential = GoogleCredential.FromAccessToken("test-access-token"),
             ProjectId = "test-project",
-            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, handler)
+            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, handler, time)
         });
         try
         {
             using var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings), NullLogger<PushNotificationService>.Instance,
-                new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings));
-            (await service.TrySendToUserAsync(_userId, "Title", "Body")).Should().BeFalse();
+                new HttpClient(), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(settings), time);
+            var send = service.TrySendToUserAsync(_userId, "Title", "Body");
+            await content.Armed.Task.WaitAsync(HangGuard);
+            await time.WhenArmed(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
+            time.Advance(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
+            (await send.WaitAsync(HangGuard)).Should().BeFalse();
             handler.CallCount.Should().Be(1);
             (await _dbContext.PushSubscriptions.CountAsync()).Should().Be(1);
         }
@@ -276,38 +296,47 @@ public sealed partial class PushNotificationServiceTests
         db.PushSubscriptions.Add(PushSubscription.Create(fallbackUser.Id, "fallback", "fcm", "auth").Value);
         await db.SaveChangesAsync();
         using var fallbackDb = factory.CreateContext();
-        var wire = new ConcurrentPushHandler { Latency = TimeSpan.FromMilliseconds(300) };
+        var time = new ArmedClock();
+        var wire = new ConcurrentPushHandler { Latency = TimeSpan.FromMilliseconds(300), Time = time };
         var settings = new PushDeliverySettings { Concurrency = 1, AttemptTimeoutSeconds = 1 };
         var app = FirebaseApp.Create(new AppOptions
         {
             Credential = GoogleCredential.FromAccessToken("test-access-token"),
             ProjectId = "test-project",
-            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, wire)
+            HttpClientFactory = new FcmDeliveryHttpClientFactory(settings, wire, time)
         });
         try
         {
-            using var normal = new ObservingPushService(db, _vapidSettings, new HttpClient(), settings);
-            using var fallback = new ObservingPushService(fallbackDb, _vapidSettings, new HttpClient(), settings) { FailBatch = true };
+            using var normal = new ObservingPushService(db, _vapidSettings, new HttpClient(), settings, time);
+            using var fallback = new ObservingPushService(fallbackDb, _vapidSettings, new HttpClient(), settings, time) { FailBatch = true };
+            var begin = time.GetUtcNow();
             var batch = normal.TrySendToUserAsync(batchUser.Id, "Title", "Body");
-            await wire.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await wire.Started.Task.WaitAsync(HangGuard);
             var retried = fallback.TrySendToUserAsync(fallbackUser.Id, "Title", "Body");
-            (await batch).Should().BeTrue();
-            (await retried).Should().BeTrue();
+            await DriveSendsAsync(time, wire, total: 6, perWave: 1);
+            (await batch.WaitAsync(HangGuard)).Should().BeTrue();
+            (await retried.WaitAsync(HangGuard)).Should().BeTrue();
+            (time.GetUtcNow() - begin).Should().BeGreaterThan(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds));
             wire.Calls.Should().Be(6);
             wire.Completed.Should().Be(6);
+            time.ArmedCount(TimeSpan.FromSeconds(settings.AttemptTimeoutSeconds)).Should().Be(6);
             wire.Peak.Should().Be(1);
         }
         finally { app.Delete(); }
     }
 
-    private sealed class SlowFcmContent : HttpContent
+    private sealed class SlowFcmContent(TimeProvider time) : HttpContent
     {
+        internal TaskCompletionSource Armed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
             SerializeToStreamAsync(stream, context, CancellationToken.None);
 
         protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
         {
-            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            var stall = Task.Delay(TimeSpan.FromSeconds(2), time, cancellationToken);
+            Armed.TrySetResult();
+            await stall;
             await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes("""{"name":"projects/test-project/messages/one"}"""), cancellationToken);
         }
 
@@ -343,6 +372,8 @@ public sealed partial class PushNotificationServiceTests
         internal int Calls;
         internal int Completed;
         internal TimeSpan Latency = TimeSpan.FromMilliseconds(10);
+        internal TimeProvider Time = TimeProvider.System;
+        internal SemaphoreSlim Armed { get; } = new(0);
         internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _active;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -353,11 +384,37 @@ public sealed partial class PushNotificationServiceTests
             Started.TrySetResult();
             try
             {
-                await Task.Delay(Latency, cancellationToken);
+                var delay = Task.Delay(Latency, Time, cancellationToken);
+                Armed.Release();
+                await delay;
                 Interlocked.Increment(ref Completed);
                 return FcmSuccess();
             }
             finally { Interlocked.Decrement(ref _active); }
+        }
+    }
+
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(60);
+
+    private static async Task DriveSendsAsync(FakeTimeProvider time, ConcurrentPushHandler wire, int total, int perWave)
+    {
+        for (var armed = 0; armed < total; armed += perWave)
+        {
+            for (var i = 0; i < Math.Min(perWave, total - armed); i++)
+                (await wire.Armed.WaitAsync(HangGuard)).Should().BeTrue();
+            time.Advance(wire.Latency);
+        }
+    }
+
+    private sealed class DeliveryLog : ILogger<PushNotificationService>
+    {
+        internal SemaphoreSlim Sent { get; } = new(0);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Id == 5) Sent.Release();
         }
     }
 
@@ -383,9 +440,10 @@ public sealed partial class PushNotificationServiceTests
         }))
     };
 
-    private sealed class ObservingPushService(OrbitDbContext db, VapidSettings vapid, HttpClient http, PushDeliverySettings? delivery = null)
+    private sealed class ObservingPushService(OrbitDbContext db, VapidSettings vapid, HttpClient http, PushDeliverySettings? delivery = null,
+        TimeProvider? time = null)
         : PushNotificationService(db, Options.Create(vapid), NullLogger<PushNotificationService>.Instance, http,
-            Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(delivery ?? new()))
+            Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>(), Options.Create(delivery ?? new()), time)
     {
         internal List<int> Chunks { get; } = [];
         internal bool FailBatch { get; init; }
@@ -399,11 +457,15 @@ public sealed partial class PushNotificationServiceTests
     private sealed class HangingPushHandler : HttpMessageHandler
     {
         internal int Calls;
+        internal TaskCompletionSource HangStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref Calls);
             if (request.RequestUri!.AbsolutePath.EndsWith("hangs", StringComparison.Ordinal))
+            {
+                HangStarted.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
             return new HttpResponseMessage(HttpStatusCode.Created);
         }
     }

@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 const text = name => readFileSync(process.env.INFRA_TEST_ROOT ? resolve(process.env.INFRA_TEST_ROOT, name) : new URL(name, import.meta.url), 'utf8')
 const configuration = text('configuration.tf')
 const production = text('production.tf')
@@ -42,7 +44,7 @@ test('api_secret_keys covers every required API secret', () => {
   for (const key of ['BotProtection__SecretKey', 'BotProtection__SmokeBypassSecret', 'Auth__BffForwardingSecret', 'Storage__S3__AccessKeyId', 'Storage__S3__SecretAccessKey', 'OnboardingSecurity__SigningSecret', 'Ses__AccessKeyId', 'Ses__SecretAccessKey'])
     assert.ok(configuration.includes(key), `Terraform-managed secret ${key} must reach the API group`)
 })
-test('both API groups receive the managed widget site key and independent SSM smoke bypass secrets', () => {
+test('both API groups receive the widget site key and independent SSM smoke bypass secrets', () => {
   const password = configuration.split('resource "random_password" "smoke_bypass_secret" {')[1]?.split('\n}')[0]
   assert.ok(password)
   assert.match(password, /for_each = toset\(\["production", "staging"\]\)/)
@@ -59,7 +61,11 @@ test('both API groups receive the managed widget site key and independent SSM sm
     assert.ok(group.includes(`BotProtection__SmokeBypassSecret = { value = aws_ssm_parameter.smoke_bypass_secret["${environment}"].value }`))
   }
 })
-test('staging landing uses the managed widget and its host is admitted only by staging', () => {
+test('the Turnstile widget runs in invisible mode, as the live widget does', () => {
+  const widget = text('cloudflare.tf').split('resource "cloudflare_turnstile_widget" "orbit" {')[1].split('\n}')[0]
+  value(widget, 'mode', 'invisible')
+})
+test('staging landing uses the widget and its host is admitted only by staging', () => {
   const host = 'orbit-landing-staging.onrender.com'
   const landing = text('staging.tf').split('resource "render_static_site" "staging_landing" {')[1].split('\nresource ')[0]
   assert.match(landing, /PUBLIC_TURNSTILE_SITE_KEY\s*=\s*\{ value = cloudflare_turnstile_widget.orbit.sitekey \}/)
@@ -97,4 +103,30 @@ test('production database keeps plan version HA and non-empty allow-list', () =>
   assert.match(database, /high_availability_enabled\s*=\s*false/)
   assert.match(database, /ip_allow_list\s*=\s*var.production_postgres_ip_allow_list/)
   assert.match(database, /length\(var.production_postgres_ip_allow_list\) > 0/)
+})
+test('production database ignores later allow-list changes', () => {
+  const database = production.split('resource "render_postgres" "production" {')[1].split('\nresource ')[0]
+  assert.match(database, /ignore_changes\s*=\s*\[[^\]]*\bip_allow_list\b/)
+})
+test('every fixture that pins sourceHashes matches the repository files it pins', () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+  const stale = []
+  let pinned = 0
+  for (const folder of ['tests', 'infra']) {
+    const base = join(repoRoot, folder)
+    for (const entry of readdirSync(base, { recursive: true })) {
+      if (typeof entry !== 'string' || !entry.endsWith('.json')) continue
+      const segments = entry.split(sep)
+      if (segments.includes('bin') || segments.includes('obj') || segments.includes('node_modules')) continue
+      const document = JSON.parse(readFileSync(join(base, entry), 'utf8'))
+      if (!document || typeof document !== 'object' || Array.isArray(document) || !document.sourceHashes) continue
+      for (const [sourcePath, expected] of Object.entries(document.sourceHashes)) {
+        pinned++
+        const actual = createHash('sha256').update(readFileSync(join(repoRoot, sourcePath))).digest('hex').toUpperCase()
+        if (actual !== expected) stale.push(`${folder}/${segments.join('/')} pins a stale hash of ${sourcePath}`)
+      }
+    }
+  }
+  assert.ok(pinned > 0)
+  assert.deepEqual(stale, [])
 })

@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
@@ -73,28 +72,44 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Log_AllChildrenRequired_ParentSlipIsIdempotent(bool assistant)
+    public async Task Log_AllChildrenSlipped_ParentStaysUnloggedUntilConfirmation(bool assistant)
     {
         var (parent, first, second) = await SeedAsync();
         await LogAsync(first, assistant);
-        ActiveSlips(parent).Should().BeEmpty();
         await LogAsync(second, assistant);
-        ActiveSlips(parent).Should().ContainSingle().Which.LoggedOnLocalDate.Should().Be(Today);
-        (await _single.Handle(new LogHabitCommand(_userId, second.Id, ToggleExisting: false), default))
-            .IsFailure.Should().BeTrue();
+        ActiveSlips(parent).Should().BeEmpty();
         await _bulk.Handle(new BulkLogHabitsCommand(_userId, [new(first.Id), new(second.Id)]), default);
-        ActiveSlips(parent).Should().ContainSingle();
-        await _gamification.Received(1).ProcessHabitLogged(_userId, parent.Id, Arg.Any<CancellationToken>());
+        ActiveSlips(parent).Should().BeEmpty();
+        await _gamification.DidNotReceive().ProcessHabitLogged(_userId, parent.Id, Arg.Any<CancellationToken>());
+        _context.ChangeTracker.Clear();
+        (await _context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync()).Should().BeEmpty();
+
+        await LogAsync(parent, assistant);
         _context.ChangeTracker.Clear();
         (await _context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync())
-            .Should().ContainSingle().Which.IsSlip.Should().BeTrue();
+            .Should().ContainSingle().Which.LoggedOnLocalDate.Should().Be(Today);
     }
 
     [Fact]
-    public async Task BulkLog_AllChildrenTogether_LogsParentOnce()
+    public async Task BulkLog_AllChildrenTogether_LogsNoParent()
     {
         var (parent, first, second) = await SeedAsync();
         var command = new BulkLogHabitsCommand(_userId, [new(first.Id), new(second.Id)]);
+        var result = await _bulk.Handle(command, default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        ActiveSlips(parent).Should().BeEmpty();
+        await _bulk.Handle(command, default);
+        ActiveSlips(parent).Should().BeEmpty();
+        await _gamification.DidNotReceive().ProcessHabitsLogged(_userId,
+            Arg.Is<IReadOnlyList<Guid>>(ids => ids.Contains(parent.Id)), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task BulkLog_ParentInSameCall_LogsParentOnce()
+    {
+        var (parent, first, second) = await SeedAsync();
+        var command = new BulkLogHabitsCommand(_userId, [new(first.Id), new(second.Id), new(parent.Id)]);
         var result = await _bulk.Handle(command, default);
         result.IsSuccess.Should().BeTrue();
         result.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
@@ -103,6 +118,9 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         ActiveSlips(parent).Should().ContainSingle();
         await _gamification.Received(1).ProcessHabitsLogged(_userId,
             Arg.Is<IReadOnlyList<Guid>>(ids => ids.Contains(parent.Id)), Arg.Any<CancellationToken>());
+        _context.ChangeTracker.Clear();
+        (await _context.HabitLogs.Where(log => log.HabitId == parent.Id).ToListAsync())
+            .Should().ContainSingle().Which.IsSlip.Should().BeTrue();
     }
 
     [Theory]
@@ -203,7 +221,7 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task Unlog_DerivedSlipCompletedParent_ReopensParent(bool assistant, bool oneTime)
+    public async Task Unlog_ConfirmedSlipCompletedParent_ReopensParent(bool assistant, bool oneTime)
     {
         var parent = Habit.Create(new HabitCreateParams(
             oneTime ? HabitSchedule.OneTime : HabitSchedule.Recurring, _userId, "Parent",
@@ -212,6 +230,8 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         var (_, first, second) = await SeedAsync(parent: parent);
         await LogAsync(first, false);
         await LogAsync(second, false);
+        ActiveSlips(parent).Should().BeEmpty();
+        await LogAsync(parent, false);
         parent.IsCompleted.Should().BeTrue();
         ActiveSlips(parent).Should().ContainSingle();
 
@@ -223,37 +243,6 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         parent.IsCompleted.Should().BeFalse();
         ActiveSlips(parent).Should().BeEmpty();
         ActiveSlips(second).Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task BulkLog_ParentRepositoryFailure_DoesNotFailOtherItems()
-    {
-        var (parent, first, second) = await SeedAsync();
-        _context.HabitLogs.Add(first.Log(Today).Value);
-        var unrelated = CreateHabit("Unrelated", false);
-        _context.Habits.Add(unrelated);
-        await _context.SaveChangesAsync();
-        var repository = Substitute.For<IGenericRepository<Habit>>();
-        repository.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => _habits.FindTrackedAsync(call.Arg<Expression<Func<Habit, bool>>>(),
-                call.Arg<Func<IQueryable<Habit>, IQueryable<Habit>>>(), call.Arg<CancellationToken>()));
-        repository.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<Habit?>(new InvalidOperationException("Parent read failed")));
-        var handler = new BulkLogHabitsCommandHandler(repository, new GenericRepository<HabitLog>(_context),
-            new BulkLogServices(_dates, _streaks, _gamification, new GenericRepository<Notification>(_context)), _goals, _work, _cache,
-            NullLogger<BulkLogHabitsCommandHandler>.Instance);
-
-        var result = await handler.Handle(new BulkLogHabitsCommand(_userId,
-            [new(second.Id), new(unrelated.Id)]), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results.Should().HaveCount(2);
-        result.Value.Results[0].Status.Should().Be(BulkItemStatus.Failed);
-        result.Value.Results[1].Status.Should().Be(BulkItemStatus.Success);
-        unrelated.Logs.Should().ContainSingle();
-        ActiveSlips(parent).Should().BeEmpty();
     }
 
     [Theory]
@@ -286,27 +275,6 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         parent.Logs.Should().BeEmpty();
         await LogAsync(parent, false);
         parent.Logs.Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task Log_SlipsOnDifferentDates_DoNotCompleteSet()
-    {
-        var (parent, first, second) = await SeedAsync();
-        _context.HabitLogs.Add(first.Log(Today.AddDays(-1)).Value);
-        await _context.SaveChangesAsync();
-        await LogAsync(second, false);
-        ActiveSlips(parent).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Log_DeletedChildAndGoodChild_DoNotBlockBadParent()
-    {
-        var (parent, first, second) = await SeedAsync();
-        second.SoftDelete();
-        _context.Habits.Add(CreateHabit("Good child", false, parent.Id));
-        await _context.SaveChangesAsync();
-        await LogAsync(first, false);
-        ActiveSlips(parent).Should().ContainSingle();
     }
 
     [Fact]
@@ -348,36 +316,7 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task NestedParents_IneligibleAncestor_StopsAfterEligibleParent(bool bulk)
-    {
-        var (parent, first, second) = await SeedAsync();
-        var yesterday = Today.AddDays(-1);
-        var root = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, _userId, "Completed root",
-            null, null, yesterday, IsBadHabit: true)).Value;
-        _context.HabitLogs.Add(root.Log(yesterday).Value);
-        _context.Habits.Add(root);
-        parent.SetParentHabitId(root.Id);
-        _context.HabitLogs.Add(first.Log(Today).Value);
-        await _context.SaveChangesAsync();
-
-        if (bulk)
-        {
-            var result = await _bulk.Handle(new BulkLogHabitsCommand(_userId, [new(second.Id)]), default);
-            result.IsSuccess.Should().BeTrue();
-            result.Value.Results.Should().ContainSingle().Which.Status.Should().Be(BulkItemStatus.Success);
-        }
-        else
-            await LogAsync(second, false);
-
-        ActiveSlips(parent).Should().ContainSingle();
-        ActiveSlips(root).Should().BeEmpty();
-        ActiveSlips(second).Should().ContainSingle();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NestedParents_LogAndUndo_ApplyAllChildrenRuleAtEachLevel(bool bulk)
+    public async Task NestedParents_LogEveryChild_NeitherLevelSlipsByItself(bool bulk)
     {
         var (parent, first, second) = await SeedAsync();
         var root = CreateHabit("Root", true);
@@ -392,9 +331,26 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         {
             await LogAsync(peer, false);
             await LogAsync(first, false);
-            ActiveSlips(root).Should().BeEmpty();
             await LogAsync(second, false);
         }
+        ActiveSlips(parent).Should().BeEmpty();
+        ActiveSlips(root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NestedParents_ConfirmedSlips_UndoRemovesEachLevelAndRelogDoesNotRestore()
+    {
+        var (parent, first, second) = await SeedAsync();
+        var root = CreateHabit("Root", true);
+        parent.SetParentHabitId(root.Id);
+        var peer = CreateHabit("Peer", true, root.Id);
+        _context.Habits.AddRange(root, peer);
+        await _context.SaveChangesAsync();
+        await LogAsync(peer, false);
+        await LogAsync(first, false);
+        await LogAsync(second, false);
+        await LogAsync(parent, false);
+        await LogAsync(root, false);
         ActiveSlips(parent).Should().ContainSingle();
         ActiveSlips(root).Should().ContainSingle();
 
@@ -403,8 +359,8 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         ActiveSlips(parent).Should().BeEmpty();
         ActiveSlips(root).Should().BeEmpty();
         await LogAsync(first, false);
-        ActiveSlips(parent).Should().ContainSingle();
-        ActiveSlips(root).Should().ContainSingle();
+        ActiveSlips(parent).Should().BeEmpty();
+        ActiveSlips(root).Should().BeEmpty();
     }
 
     private async Task LogAsync(Habit habit, bool assistant)

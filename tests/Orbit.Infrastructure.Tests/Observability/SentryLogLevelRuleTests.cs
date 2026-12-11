@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Orbit.Api.Extensions;
@@ -22,6 +23,7 @@ public class SentryLogLevelRuleTests
     [InlineData("Orbit.Api.Middleware.UnhandledExceptionHandler")]
     [InlineData("Microsoft.EntityFrameworkCore.Database.Command")]
     [InlineData("Microsoft.EntityFrameworkCore.Update")]
+    [InlineData("Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService")]
     public void CategoryRuleAtNone_KeepsItsLogsOutOfSentryBreadcrumbsAndEvents(string category)
     {
         using var capture = SentryCapture.Start();
@@ -30,6 +32,23 @@ public class SentryLogLevelRuleTests
         logger.LogInformation("Silenced probe information");
         logger.LogError(new InvalidOperationException("probe"), "Silenced probe error");
 
+        capture.Breadcrumbs.Should().BeEmpty();
+        capture.Events.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public async Task UnhealthyDatabaseHealthCheck_ReturnsUnhealthyReportAndCreatesZeroSentryEvents(string environmentName)
+    {
+        using var capture = SentryCapture.Start(environmentName, services =>
+            services.AddHealthChecks()
+                .AddCheck("database", () => HealthCheckResult.Unhealthy("Database unreachable")));
+
+        var report = await capture.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync();
+
+        report.Status.Should().Be(HealthStatus.Unhealthy);
+        report.Entries["database"].Description.Should().Be("Database unreachable");
         capture.Breadcrumbs.Should().BeEmpty();
         capture.Events.Should().BeEmpty();
     }
@@ -58,6 +77,7 @@ public class SentryLogLevelRuleTests
             _app = app;
             Breadcrumbs = breadcrumbs;
             Events = events;
+            Services = app.Services;
             LoggerFactory = app.Services.GetRequiredService<ILoggerFactory>();
         }
 
@@ -65,18 +85,23 @@ public class SentryLogLevelRuleTests
 
         public List<SentryEvent> Events { get; }
 
+        public IServiceProvider Services { get; }
+
         public ILoggerFactory LoggerFactory { get; }
 
-        public static SentryCapture Start()
+        public static SentryCapture Start(
+            string environmentName = "Production",
+            Action<IServiceCollection>? configureServices = null)
         {
             var breadcrumbs = new List<Breadcrumb>();
             var events = new List<SentryEvent>();
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
             {
                 ContentRootPath = AppContext.BaseDirectory,
-                EnvironmentName = "Production",
+                EnvironmentName = environmentName,
             });
             builder.AddOrbitObservability();
+            configureServices?.Invoke(builder.Services);
             builder.Services.PostConfigure<SentryAspNetCoreOptions>(options =>
             {
                 options.Dsn = "https://key@localhost/1";

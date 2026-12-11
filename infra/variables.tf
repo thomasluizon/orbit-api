@@ -4,6 +4,17 @@ variable "render_owner_id" {
   default     = "tea-ctg9ljtumphs73dep1o0"
 }
 
+variable "ghcr_owner" {
+  description = "Lowercase GitHub owner of the GHCR images. The production plan workflow passes the repository variable GHCR_OWNER."
+  type        = string
+  default     = "orbit-habits"
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.ghcr_owner))
+    error_message = "ghcr_owner must be a lowercase GitHub owner name."
+  }
+}
+
 variable "production_postgres_ip_allow_list" {
   description = "Operator addresses allowed to connect to production Postgres. Copy the live Render list into local.tfvars before planning."
   type = list(object({

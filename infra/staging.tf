@@ -13,7 +13,7 @@ resource "render_web_service" "staging_api" {
 
   runtime_source = {
     image = {
-      image_url = "ghcr.io/thomasluizon/orbit-api"
+      image_url = "ghcr.io/${var.ghcr_owner}/orbit-api"
       digest    = var.staging_api_digest
     }
   }
@@ -22,7 +22,7 @@ resource "render_web_service" "staging_api" {
 resource "render_static_site" "staging_landing" {
   environment_id = render_project.orbit.environments["Staging"].id
   name           = "orbit-landing-staging"
-  repo_url       = "https://github.com/thomasluizon/orbit-landing-page"
+  repo_url       = "https://github.com/orbit-habits/orbit-landing-page"
   branch         = "main"
   build_command  = "npm ci && npm run build"
   publish_path   = "dist"
@@ -77,7 +77,7 @@ resource "render_web_service" "staging_web" {
 
   runtime_source = {
     image = {
-      image_url = "ghcr.io/thomasluizon/orbit-web"
+      image_url = "ghcr.io/${var.ghcr_owner}/orbit-web"
       digest    = var.staging_web_digest
     }
   }

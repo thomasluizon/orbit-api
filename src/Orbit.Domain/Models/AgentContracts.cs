@@ -279,7 +279,8 @@ public record AgentExecuteOperationResponse(
     AgentOperationResult Operation,
     PendingAgentOperation? PendingOperation = null,
     AgentPolicyDenial? PolicyDenial = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlan? Plan = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlan? Plan = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiNextAction? NextAction = null);
 
 public record AgentPolicyDenial(
     string OperationId,

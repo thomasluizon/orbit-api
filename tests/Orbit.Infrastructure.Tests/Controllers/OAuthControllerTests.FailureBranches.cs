@@ -11,6 +11,7 @@ using Orbit.Domain.Common;
 using Orbit.Domain.Models;
 using Orbit.Domain.Entities;
 using Orbit.Api.OAuth;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -55,7 +56,7 @@ public partial class OAuthControllerTests
     {
         var (verifier, challenge) = GeneratePkce();
         var code = _authStore.CreateCode(UserId, challenge, OAuthTestClient.RedirectUri, OAuthTestClient.ClientId);
-        AssertInvalidGrant(await _controller.Token("authorization_code", code, verifier, "https://claude.com/callback",
+        AssertInvalidGrant(await _controller.Token("authorization_code", code, verifier, "https://claude.ai/other-callback",
             default, client_id: OAuthTestClient.ClientId));
         await AssertNoKeyAdded();
     }
@@ -95,7 +96,7 @@ public partial class OAuthControllerTests
         var url = JsonSerializer.SerializeToElement(response.Value).GetProperty("redirectUrl").GetString()!;
         var ticket = System.Web.HttpUtility.ParseQueryString(new Uri("https://api.example.com" + url).Query)["ticket"]!;
         _controller.Consent(ticket).Should().BeOfType<ContentResult>();
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
     }
 
     [Fact]
@@ -113,7 +114,7 @@ public partial class OAuthControllerTests
         _timeProvider.Advance(TimeSpan.FromMinutes(4));
         var ticket = System.Web.HttpUtility.ParseQueryString(new Uri("https://api.example.com" + response.Url).Query)["ticket"]!;
         _controller.Consent(ticket).Should().BeOfType<ContentResult>();
-        _controller.GrantConsent(ticket, "requested").Should().BeOfType<RedirectResult>();
+        (await _controller.GrantConsent(ticket, "requested")).Should().BeOfType<RedirectResult>();
     }
 
     [Fact]
@@ -136,6 +137,30 @@ public partial class OAuthControllerTests
         JsonSerializer.SerializeToElement(response.Value).GetProperty("error").GetString().Should().Be("invalid_request");
         await _mediator.DidNotReceive().Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Token_ExchangeForAnotherClient_RevokesOnlyItsOwnAndLegacyKeys()
+    {
+        var registered = (ObjectResult)await _controller.Register(JsonSerializer.SerializeToElement(new { client_name = "Other MCP", redirect_uris = new[] { "https://claude.com/callback" } }));
+        var otherClientId = JsonSerializer.SerializeToElement(registered.Value).GetProperty("client_id").GetString()!;
+        var claudeKey = ConnectorKey(OAuthTestClient.ClientId);
+        var sameClientKey = ConnectorKey(otherClientId);
+        var legacyKey = LegacyConnectorCredentialMigrationTests.CreateLegacyCredential(UserId, scopes: AgentScopes.ClaudeDefaultScopes).Entity;
+        ApiKey[] keys = [claudeKey, sameClientKey, legacyKey];
+        _apiKeyRepo.FindTrackedAsync(Arg.Any<Expression<Func<ApiKey, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => (IReadOnlyList<ApiKey>)keys.Where(call.Arg<Expression<Func<ApiKey, bool>>>().Compile()).ToList());
+        var (verifier, challenge) = GeneratePkce();
+        var code = _authStore.CreateCode(UserId, challenge, "https://claude.com/callback", otherClientId);
+
+        (await _controller.Token("authorization_code", code, verifier, "https://claude.com/callback", default, client_id: otherClientId))
+            .Should().BeOfType<OkObjectResult>();
+
+        claudeKey.IsRevoked.Should().BeFalse();
+        sameClientKey.IsRevoked.Should().BeTrue();
+        legacyKey.IsRevoked.Should().BeTrue();
+    }
+
+    private static ApiKey ConnectorKey(string clientId) => ApiKey.Create(UserId, "Claude.ai", ["read_habits"], oauthFamilyId: Guid.NewGuid(), oauthClientId: clientId).Value.Entity;
 
     private static void AssertInvalidGrant(IActionResult result) => JsonSerializer.SerializeToElement(
         result.Should().BeOfType<BadRequestObjectResult>().Subject.Value).GetProperty("error").GetString().Should().Be("invalid_grant");
