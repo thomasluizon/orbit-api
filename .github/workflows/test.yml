@@ -274,7 +274,7 @@ jobs:
           key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
 
   # orbit-drive parks a barrier failure for the owner only under this job name and step name. The job starts only after that failure.
-  # https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs
+  # https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs
   migration-guard:
     name: Guard Migrations
     needs: unit-tests
