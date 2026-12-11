@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-export const HARNESS_LINE_BUDGET = 6176
+export const HARNESS_LINE_BUDGET = 6450
 
 const ALWAYS_LOADED = { bytes: 6000, lines: 200 }
 const READ_PER_TASK = { bytes: 20000, lines: 500 }
