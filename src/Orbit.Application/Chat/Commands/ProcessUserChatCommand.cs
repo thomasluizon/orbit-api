@@ -273,7 +273,7 @@ public partial class ProcessUserChatCommandHandler(
                     recording.HabitDraft = prepared.HabitDraft;
                     recording.Enabled = !prepared.IsReplay;
                     recording.MessageAllowanceConsumed = prepared.MessageAllowanceConsumed;
-                }, recording.ToolCalls.Add, execution.PendingClarificationStore);
+                }, recording.ToolCalls.Add, execution.PendingClarificationStore, ai.ToolRegistry);
             return await answerService.ExecuteAsync(request, prepared =>
             {
                 if (prepared.ModeratedInput is { } flaggedInput)
