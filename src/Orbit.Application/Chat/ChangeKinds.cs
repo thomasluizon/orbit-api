@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Orbit.Application.Chat.Tools;
+using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat;
 
@@ -19,6 +22,9 @@ public static class ChangeKinds
         ["create_sub_habit"] = "bulk_create_habits"
     };
 
+    private const string CreateKind = "bulk_create_habits";
+    private const string SingleCreate = "create_habit";
+
     /// <summary>The write tools of the registry that are change kinds, in name order.</summary>
     public static IReadOnlyList<IAiTool> All(AiToolRegistry registry) => registry.GetAll()
         .Where(IsKind).OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
@@ -27,4 +33,24 @@ public static class ChangeKinds
 
     /// <summary>The kind that holds the write tool <paramref name="toolName"/>.</summary>
     public static string KindOf(string toolName) => MergedForms.GetValueOrDefault(toolName, toolName);
+
+    /// <summary>
+    /// The write tool call that runs one change in a chat round. A create change with one habit runs <c>create_habit</c>,
+    /// so it keeps the typed missing-field result of that tool; its top-level parent moves onto the habit. Every other
+    /// change runs the tool of its kind with its own arguments.
+    /// </summary>
+    public static AiToolCall Dispatch(AiToolCall change)
+    {
+        if (change.Name != CreateKind || change.Args.ValueKind != JsonValueKind.Object
+            || !change.Args.TryGetProperty(ToolArgumentNames.Habits, out var habits)
+            || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() != 1
+            || habits[0].ValueKind != JsonValueKind.Object)
+            return change;
+        var habit = JsonNode.Parse(habits[0].GetRawText())!.AsObject();
+        if (change.Args.TryGetProperty(ToolArgumentNames.ParentHabitId, out var parent)
+            && parent.ValueKind == JsonValueKind.String
+            && (!habit.TryGetPropertyValue(ToolArgumentNames.ParentHabitId, out var own) || own is null))
+            habit[ToolArgumentNames.ParentHabitId] = parent.GetString();
+        return new AiToolCall(SingleCreate, change.Id, JsonSerializer.SerializeToElement(habit));
+    }
 }
