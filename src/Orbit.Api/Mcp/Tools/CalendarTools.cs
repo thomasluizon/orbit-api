@@ -59,7 +59,7 @@ public class CalendarTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "set_selected_calendars"), Description("Select Google Calendars to sync. An empty list resets to all owned calendars.")]
+    [McpServerTool(Name = "set_selected_calendars", Destructive = true), Description("Select Google Calendars to sync. An empty list resets to all owned calendars." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> SetSelectedCalendars(
         ClaimsPrincipal user,
         [Description("Calendar IDs to sync; an empty list resets to all owned calendars")] string[] calendarIds,
@@ -81,7 +81,7 @@ public class CalendarTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "manage_calendar_sync"), Description("Manage Google Calendar sync: set auto-sync on/off, dismiss an import, dismiss a suggestion, run a sync now, or select calendars.")]
+    [McpServerTool(Name = "manage_calendar_sync", Destructive = true), Description("Manage Google Calendar sync: set auto-sync on/off, dismiss an import, dismiss a suggestion, run a sync now, or select calendars." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> ManageCalendarSync(
         ClaimsPrincipal user,
         [Description("Action to perform: set_auto_sync, dismiss_import, dismiss_suggestion, run_sync, or set_selected_calendars")] string action,
