@@ -218,7 +218,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description("End date in YYYY-MM-DD format. Omit to keep it; null clears it.")] string? endDate = "",
         [Description(ChecklistItemsDescription + ". Replaces the list. Omit to keep it; an empty array clears it.")] string? checklistItems = null,
         [Description(DaysDescription + ". Omit to keep them.")] string[]? days = null,
-        [Description(StartDateDescription + ". Omit to keep it.")] string? startDate = null,
+        [Description(StartDateDescription + ". On a one-time task it sets the due date. Omit to keep it.")] string? startDate = null,
         [Description("Whether this is a bad habit to avoid")] bool? isBadHabit = null,
         [Description("Whether this is a flexible frequency habit")] bool? isFlexible = null,
         CancellationToken cancellationToken = default)
@@ -673,7 +673,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
     public async Task<CallToolResult> BulkUpdateHabits(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
-        [Description("JSON object with the habit fields to update. Keys: title, description, emoji, frequency_unit, frequency_quantity, interval_weeks, days, month_days, due_date, start_date, end_date, due_time, due_end_time, is_general, is_bad_habit, is_flexible, slip_alert_enabled, reminder_enabled, reminder_times (minutes before due_time), relative_reminders (array of minutes_before, or when and time), scheduled_reminders (array of when and time), repeat_reminder, checklist_items (array of text and is_checked), clear_fields (names of fields to clear). An omitted key keeps its value. Without reminder_enabled, a reminder list that is not empty, or a repeat_reminder, turns reminders on.")] string updatesJson,
+        [Description("JSON object with the habit fields to update. Keys: title, description, emoji, frequency_unit, frequency_quantity, interval_weeks, days, month_days, due_date, start_date (on a one-time task it sets the due date), end_date, due_time, due_end_time, is_general, is_bad_habit, is_flexible, slip_alert_enabled, reminder_enabled, reminder_times (minutes before due_time), relative_reminders (array of minutes_before, or when and time), scheduled_reminders (array of when and time), repeat_reminder, checklist_items (array of text and is_checked), clear_fields (names of fields to clear). An omitted key keeps its value. Without reminder_enabled, a reminder list that is not empty, or a repeat_reminder, turns reminders on.")] string updatesJson,
         [Description("Confirmation token returned by confirm_agent_operation_v2 through the Claude connector; manual API keys must use the Claude connector or make this change in the Orbit app.")] string? confirmationToken = null,
         CancellationToken cancellationToken = default)
     {
