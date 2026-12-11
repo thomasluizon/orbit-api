@@ -2,9 +2,12 @@ using static Orbit.Application.Chat.Tools.ToolArgumentNames;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MediatR;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Tags.Commands;
 using Orbit.Application.Tags.Queries;
+using Orbit.Domain.Enums;
 using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
@@ -206,6 +209,9 @@ public partial class BulkCreateHabitsTool(
             return existingId.ValueKind == JsonValueKind.String && Guid.TryParse(existingId.GetString(), out var reusedId)
                 ? await UpdateExistingTreeAsync(source, item, reusedId, parentId, userId, checkOnly, ct)
                 : new ToolResult(false, Error: "habit_choice_required");
+        if (parentId is null && FoldTopLevelStartDate(item).Conflict)
+            return ToolResult.FromFailure(Orbit.Domain.Common.Result.Failure(
+                ErrorCopy.English(ValidationErrorCodes.StartDateDueDateConflict), ValidationErrorCodes.StartDateDueDateConflict));
         var command = CreateTreeCommand(source, item, userId, parentId);
         if (checkOnly)
         {
@@ -230,6 +236,8 @@ public partial class BulkCreateHabitsTool(
     private static IRequest<Orbit.Domain.Common.Result<Guid>> CreateTreeCommand(JsonElement source, BulkHabitItem item,
         Guid userId, Guid? parentId)
     {
+        if (parentId is null)
+            item = FoldTopLevelStartDate(item).Item;
         var days = item.Days ?? (source.TryGetProperty("days", out var suppliedDays)
             && suppliedDays.ValueKind == JsonValueKind.Array
             || item.DueDate.HasValue && !item.StartDate.HasValue ? [] : null);
@@ -248,6 +256,23 @@ public partial class BulkCreateHabitsTool(
                 GoalIds: JsonArgumentParser.ParseGuidArray(source, GoalIds),
                 Emoji: item.Emoji, IntervalWeeks: item.IntervalWeeks, StartDate: item.StartDate,
                 MonthDays: item.MonthDays);
+    }
+
+    /// <summary>
+    /// A one-time task has a due date, so a start date sent for it becomes its due date. The schedule is resolved first,
+    /// so a child that repeats on its parent's weekdays never takes this path. A start date that differs from the due date
+    /// stays apart and the caller refuses it by name.
+    /// </summary>
+    private static (BulkHabitItem Item, bool Conflict) FoldTopLevelStartDate(BulkHabitItem item)
+    {
+        if (item.StartDate is null)
+            return (item, false);
+        var schedule = LegacyHabitSchedule.Resolve(item.IsGeneral, item.IsFlexible, item.FrequencyUnit,
+            item.FrequencyQuantity, item.IsBadHabit, item.Days, item.IntervalWeeks);
+        if (schedule.IsFailure || schedule.Value != HabitSchedule.OneTime)
+            return (item, false);
+        var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate);
+        return (item with { StartDate = startDate, DueDate = dueDate }, startDate is not null && startDate != DateOnly.MinValue);
     }
 
     private async Task<ToolResult> AssignTreeTagsAsync(JsonElement source, BulkHabitItem item, Guid userId, Guid id, CancellationToken ct)

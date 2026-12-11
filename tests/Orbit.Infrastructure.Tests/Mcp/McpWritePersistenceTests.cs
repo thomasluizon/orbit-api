@@ -120,11 +120,15 @@ public partial class McpWritePersistenceTests
         await AssertPersisted(db, method, habit.Id, parent.Id, goal.Id, tag.Id, template.Id);
     }
 
-    private static ServiceProvider Services(OrbitDbContext db)
+    private static ServiceProvider Services(OrbitDbContext db, bool validate = false)
     {
         var services = new ServiceCollection().AddLogging().AddMemoryCache();
         var assembly = typeof(CreateHabitCommand).Assembly;
-        services.AddMediatR(options => options.RegisterServicesFromAssembly(assembly));
+        services.AddMediatR(options =>
+        {
+            options.RegisterServicesFromAssembly(assembly);
+            if (validate) options.AddOpenBehavior(typeof(Orbit.Application.Behaviors.ValidationBehavior<,>));
+        });
         services.AddValidatorsFromAssembly(assembly);
         foreach (var type in typeof(IGenericRepository<>).Assembly.GetTypes().Concat(assembly.GetTypes())
             .Where(type => type.IsInterface && type.IsPublic && !type.ContainsGenericParameters))
