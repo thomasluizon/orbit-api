@@ -10,10 +10,10 @@ namespace Orbit.Api.Mcp.Tools;
 [McpServerToolType]
 public class ApiKeyTools(McpExecutorBridge executorBridge)
 {
-    [McpServerTool(Name = "get_api_keys"), Description("Get the user's API keys (metadata only, no key material). Requires Pro subscription." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "get_api_keys"), Description("Get the user's API keys (metadata only, no key material). Requires Pro subscription." + McpConfirmation.ConditionalStepUpFlow)]
     public async Task<CallToolResult> GetApiKeys(
         ClaimsPrincipal user,
-        [Description("Confirmation token from verify_step_up_agent_operation_v2, required only while API-key step-up is switched on")] string? confirmationToken = null,
+        [Description("Confirmation token from confirm_agent_operation_v2, after step_up_agent_operation_v2 and verify_step_up_agent_operation_v2, required only while API-key step-up is switched on")] string? confirmationToken = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -38,7 +38,7 @@ public class ApiKeyTools(McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "manage_api_keys"), Description("Create or revoke scoped API keys." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "manage_api_keys"), Description("Create or revoke scoped API keys." + McpConfirmation.StepUpFlow)]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters", Justification = "ManageApiKeys preserves flat action, keyId, name, scopes, isReadOnly, expiresAtUtc and confirmationToken schema properties. MCP schema generation requires these separate parameters.")]
     public async Task<CallToolResult> ManageApiKeys(
         ClaimsPrincipal user,

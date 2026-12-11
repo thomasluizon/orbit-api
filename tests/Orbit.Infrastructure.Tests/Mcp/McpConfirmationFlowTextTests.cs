@@ -11,6 +11,16 @@ namespace Orbit.Infrastructure.Tests.Mcp;
 public sealed class McpConfirmationFlowTextTests
 {
     private const string ConfirmTool = "confirm_agent_operation_v2";
+    private const string StepUpTool = "step_up_agent_operation_v2";
+    private const string VerifyTool = "verify_step_up_agent_operation_v2";
+    private const string AnyOperationTool = "execute_agent_operation_v2";
+
+    private static HashSet<string> StepUpToolNames() =>
+        new AgentCatalogService().GetCapabilities()
+            .Where(capability => capability.ConfirmationRequirement is AgentConfirmationRequirement.StepUp
+                || capability.Id == AgentCapabilityIds.ApiKeysRead)
+            .SelectMany(capability => capability.McpToolNames ?? [])
+            .ToHashSet(StringComparer.Ordinal);
 
     private static List<McpServerTool> ToolsWithConfirmationToken() =>
         typeof(McpConfirmation).Assembly.GetTypes()
@@ -34,7 +44,9 @@ public sealed class McpConfirmationFlowTextTests
     [Fact]
     public void EveryToolWithAConfirmationToken_TellsTheModelToConfirmAndRetryInTheSameTurn()
     {
+        var stepUp = StepUpToolNames();
         var offenders = ToolsWithConfirmationToken()
+            .Where(tool => !stepUp.Contains(tool.ProtocolTool.Name))
             .Where(tool => tool.ProtocolTool.Description is not { } text
                 || !text.Contains(ConfirmTool, StringComparison.Ordinal)
                 || !text.Contains("same turn", StringComparison.Ordinal)
@@ -43,6 +55,45 @@ public sealed class McpConfirmationFlowTextTests
             .ToList();
 
         offenders.Should().BeEmpty("a model that reads the tool text must know how to finish a gated call");
+    }
+
+    [Fact]
+    public void EveryStepUpTool_TellsTheModelToVerifyTheEmailedCodeBeforeItConfirms()
+    {
+        var stepUp = StepUpToolNames();
+        var tools = ToolsWithConfirmationToken().Where(tool => stepUp.Contains(tool.ProtocolTool.Name)).ToList();
+
+        tools.Select(tool => tool.ProtocolTool.Name).Should().BeEquivalentTo(
+            "manage_account", "manage_api_keys", "manage_subscription", "get_api_keys", "get_api_key_page");
+        foreach (var tool in tools)
+        {
+            ShouldNameTheStepUpFlowInOrder(tool);
+            tool.ProtocolTool.Description.Should().NotContain("same turn", "the user must first read the emailed code");
+            tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("confirmationToken")
+                .GetProperty("description").GetString()
+                .Should().Contain($"Confirmation token from {ConfirmTool}", "only that tool returns a token");
+        }
+    }
+
+    [Fact]
+    public void TheToolThatRunsAnyOperation_AlsoTellsTheStepUpFlow()
+    {
+        var tool = ToolsWithConfirmationToken().Single(item => item.ProtocolTool.Name == AnyOperationTool);
+
+        tool.ProtocolTool.Description.Should().Contain("confirmation_required").And.Contain("step_up_required");
+        ShouldNameTheStepUpFlowInOrder(tool, after: "step_up_required");
+    }
+
+    private static void ShouldNameTheStepUpFlowInOrder(McpServerTool tool, string? after = null)
+    {
+        var text = tool.ProtocolTool.Description!;
+        var flow = after is null ? text : text[text.IndexOf(after, StringComparison.Ordinal)..];
+
+        flow.Should().ContainAll(StepUpTool, "emailed code", VerifyTool, ConfirmTool, "typed refusal");
+        var positions = new[] { $"call {StepUpTool}", "emailed code", $"call {VerifyTool}", $"call {ConfirmTool}", "call this tool again" }
+            .Select(step => flow.IndexOf(step, StringComparison.Ordinal))
+            .ToList();
+        positions.Should().NotContain(-1, tool.ProtocolTool.Name).And.BeInAscendingOrder(tool.ProtocolTool.Name);
     }
 
     [Fact]
