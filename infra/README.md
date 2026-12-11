@@ -188,14 +188,13 @@ An exception for one migration names the rule, the measured row count, the expec
 
 ## Production plan monitor
 
-The production plan workflow runs daily and on manual dispatch from `main`. Its environment `render-operations` assumes the role `orbit-production-plan`. It refreshes only the guarded services, the API environment group and the Turnstile widget, and never applies. It publishes no plan and no state.
+The production plan workflow runs daily and on manual dispatch from `main`. Its environment `render-operations` assumes the role `orbit-production-plan`. It refreshes only the targeted resources and never applies. It publishes no plan and no state.
 
 The job fails on a guarded change or drift, on a different sender, and on a shutdown delay other than 300 seconds. A configuration change needs a reviewed targeted apply first. Each release deploys a digest outside Terraform, so the checker accepts a web service drift only on `runtime_source.image.digest` and `runtime_source.image.tag`.
 
 Apply `aws_iam_role.production_plan` and `aws_iam_role_policy.production_plan` with targets before the workflow can assume the role.
 
-The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (read-only scopes), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, the four digest variables, and the non-empty `production_postgres_ip_allow_list`. A pull request never receives these credentials.
-
+The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (Account Turnstile Read, Account Workers Scripts Read, Zone DNS Read and Zone Workers Routes Read), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, the four digest variables, and the non-empty `production_postgres_ip_allow_list`.
 ## Landing content security policy
 
 Both static sites send a Terraform CSP header that enforces the policy. The variable `staging_landing_csp_report_only` in `infra/landing-csp.tf` switches the staging site to the report-only header. `infra/landing-csp.tf` hashes the inline font styles and the exact style attributes. A data block such as `application/ld+json` needs no hash. `infra/fixtures/landing-inline-blocks.json` holds the bytes of the hashes. Compute the hashes again when the inline bytes change. Never add `unsafe-inline`.
