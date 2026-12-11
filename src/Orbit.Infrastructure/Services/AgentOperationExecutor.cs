@@ -25,6 +25,7 @@ public partial class AgentOperationExecutor(
     ILogger<AgentOperationExecutor> logger, ReadBlockFactory? readBlocks = null, IConversationPlanStore? plans = null) : IAgentOperationExecutor, Orbit.Application.Chat.Commands.IAgentMutationRunner
 {
     private const string UnknownOperationCapabilityId = "unknown";
+    private const string StalePreviewReason = AgentPolicyReasons.StalePreview;
     private static readonly JsonElement EmptyArguments = JsonDocument.Parse("{}").RootElement.Clone();
 
     public async Task<AgentExecuteOperationResponse> ExecuteAsync(
@@ -37,9 +38,10 @@ public partial class AgentOperationExecutor(
             ? pendingOperationStore.GetConfirmedExecution(request.UserId, operation.CapabilityId,
                 AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), token) : null;
         var response = await ExecuteCoreAsync(request, cancellationToken);
-        if (pending is not null)
-            RecordExecution(request.UserId, pending.PendingOperationId, response.Operation);
-        if (pending is not null && plans is not null)
+        if (pending is null || AgentPolicyReasons.IsStalePreview(response.Operation))
+            return response;
+        RecordExecution(request.UserId, pending.PendingOperationId, response.Operation);
+        if (plans is not null)
         {
             var succeeded = response.Operation.Status == AgentOperationStatus.Succeeded && !IsPartialMutation(response.Operation.Payload);
             await TryAuditAsync(new AuditContext(request with { OperationId = ConversationPlanUpdates.ExecutionAuditSource },
@@ -146,7 +148,7 @@ public partial class AgentOperationExecutor(
                     || current.Value?.Items is not { Count: > 0 }
                     || current.Value.PreviewFingerprint != confirmed.PreviewFingerprint)
                     return await DenyByPolicyAsync(execution, new AgentPolicyDecision(
-                        AgentPolicyDecisionStatus.Denied, capability, "stale_preview"));
+                        AgentPolicyDecisionStatus.Denied, capability, StalePreviewReason));
             }
         }
         return await ExecuteWithPolicyAsync(execution, cancellationToken);
