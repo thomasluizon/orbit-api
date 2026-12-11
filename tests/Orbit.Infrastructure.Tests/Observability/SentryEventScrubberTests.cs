@@ -1,4 +1,7 @@
+using System.Net.Sockets;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using Orbit.Api.Observability;
 using Sentry;
 using Sentry.Protocol;
@@ -22,6 +25,45 @@ public class SentryEventScrubberTests
         scrubbed.Data.Should().BeNull();
         scrubbed.Cookies.Should().BeNull();
         scrubbed.Headers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Scrub_ReturnsNull_WhenHangfireServerLogsTransientNpgsqlException()
+    {
+        var sentryEvent = new SentryEvent(new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()))
+        {
+            Logger = "Hangfire.Processing.BackgroundExecution",
+        };
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().BeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenHangfireServerLogsNonTransientNpgsqlException()
+    {
+        var sentryEvent = new SentryEvent(new NpgsqlException("Password authentication failed"))
+        {
+            Logger = "Hangfire.Processing.BackgroundExecution",
+        };
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenTransientNpgsqlExceptionHasNoLogger()
+    {
+        var sentryEvent = new SentryEvent(new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenRequestFailsWithRetryLimitExceeded()
+    {
+        var sentryEvent = new SentryEvent(new RetryLimitExceededException(
+            "Retry limit exceeded", new NpgsqlException("Failed to connect", new SocketException())));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
     }
 
     [Fact]
