@@ -34,8 +34,10 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
     public bool IsSuccess => Errors.Count == 0;
 
     /// <summary>The previews that the list holds: none when the list has an error.</summary>
-    public IReadOnlyList<PendingAgentOperation> Previews =>
-        IsSuccess ? [.. Results.Where(result => result.Preview is not null).Select(result => result.Preview!)] : [];
+    public IReadOnlyList<PendingAgentOperation> Previews => IsSuccess ? Prepared(Results) : [];
+
+    internal static IReadOnlyList<PendingAgentOperation> Prepared(IEnumerable<ChangeResult> results) =>
+        [.. results.Where(result => result.Preview is not null).Select(result => result.Preview!)];
 }
 
 /// <summary>
@@ -46,6 +48,7 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 public sealed class ChangeListCompiler(AiToolRegistry registry)
 {
     public const int MaxPreviews = 3;
+    public const string ChangesArgument = "changes";
     public const string UnknownKind = "unknown_kind";
     public const string DuplicateChange = "duplicate_change";
     public const string TooManyPreviews = "too_many_previews";
@@ -103,16 +106,57 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
-    /// Compiles one list. <paramref name="dispatch"/> runs once with the write call of each change that can run. A list
-    /// with an error returns its errors and no previews.
+    /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
+    /// write call of each change that can run. <paramref name="unreadable"/> holds the error of each change call with no
+    /// readable change. A list with an error holds nothing: <paramref name="withdraw"/> takes back what the list
+    /// prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
-        IPendingAgentOperationStore store, CancellationToken ct)
+        IPendingAgentOperationStore store, CancellationToken ct, IReadOnlyList<ChangeError>? unreadable = null,
+        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null)
     {
         var check = Check(changes);
         var results = await dispatch(check.Runnable, ct);
-        var errors = check.Errors.Concat(await SettleAsync(userId, results, store, ct)).ToArray();
-        return new(results, errors);
+        var errors = (unreadable ?? []).Concat(check.Errors).Concat(await SettleAsync(userId, results, store, ct)).ToArray();
+        var outcome = new ChangeListOutcome(results, errors);
+        if (outcome.IsSuccess) return outcome;
+        var prepared = ChangeListOutcome.Prepared(results);
+        if (withdraw is not null)
+            withdraw(prepared);
+        else
+            foreach (var preview in prepared)
+                Withdraw(userId, preview.Id, store);
+        return outcome;
+    }
+
+    /// <summary>
+    /// The typed error of a change call that holds no readable change. <paramref name="callId"/> is the id of the call,
+    /// because the list has no change to name.
+    /// </summary>
+    public static ChangeError EmptyList(string callId) => new(callId, ChangesArgument, InvalidArguments,
+        $"The change list holds no change. Send one item in {ChangesArgument} for each change.");
+
+    /// <summary>Withdraws a preview that a failed change list prepared.</summary>
+    private static void Withdraw(Guid userId, Guid pendingOperationId, IPendingAgentOperationStore store)
+    {
+        if (store.GetExecution(userId, pendingOperationId) is { } stored)
+            store.Withdraw(userId, pendingOperationId,
+                AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()));
+    }
+
+    /// <summary>
+    /// The typed error of a change whose write tool did not prepare a preview, from the result that the executor gave.
+    /// </summary>
+    public static ChangeError ErrorOf(string changeId, AgentOperationResult? operation, AiToolCallResult toolResult, string? failureKey)
+    {
+        var message = toolResult.Error ?? operation?.PolicyReason ?? "The change could not be prepared.";
+        var code = operation switch
+        {
+            { ErrorCode: { Length: > 0 } errorCode } => errorCode,
+            { Status: AgentOperationStatus.Denied or AgentOperationStatus.UnsupportedByPolicy, PolicyReason: { Length: > 0 } reason } => reason,
+            _ => failureKey ?? InvalidArguments
+        };
+        return new(changeId, string.Empty, code, message);
     }
 }
