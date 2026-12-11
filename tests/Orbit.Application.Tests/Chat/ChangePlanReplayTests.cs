@@ -393,7 +393,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Issued.Should().BeEmpty();
         var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Subject;
         failed.Error.Should().Be("unknown_record");
-        JsonSerializer.Serialize(failed.Payload).Should().Be("""{"error":"unknown_record","count":1}""");
+        JsonSerializer.Serialize(failed.Payload).Should().Be("""{"error":"unknown_record","count":1,"forms":["guid"]}""");
         JsonSerializer.Serialize(failed).Should().NotContain("Private stranger habit").And.NotContain(run.Stranger.Id.ToString());
     }
 

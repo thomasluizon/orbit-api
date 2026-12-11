@@ -223,7 +223,7 @@ public sealed class AskTool(
         return schema;
     }
 
-    public const string AboutArgument = "about";
+    public const string AboutArgument = Orbit.Application.Chat.References.ReferenceArguments.AboutArgument;
     public const string SeveralArgument = "several";
     private const string ChangePlanMissingInputDescription = "A label for the kind of input you ask for: habit_setup, preference, check_in, record_selection or bulk_selection.";
 

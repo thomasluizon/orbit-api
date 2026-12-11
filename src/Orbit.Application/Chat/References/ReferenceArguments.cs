@@ -44,12 +44,17 @@ public static partial class ReferenceArguments
         new HashSet<string>(["suggestion_id", "calendar_ids", "draft_call_id", "id"], StringComparer.Ordinal);
 
     /// <summary>
-    /// The record type of an option <c>id</c> and of a pickList item <c>id</c> of an ask card. The ask guards read a GUID
-    /// option id as the habit that the option stands for (<see cref="AiChoiceSelection.TargetsOf"/>), and the repeated
-    /// decision guard reads a GUID item id the same way. An id that names a habit of the person resolves to its full GUID.
+    /// The record type of an option <c>id</c> and of a pickList item <c>id</c> of an ask card, and of each entry of
+    /// <c>about</c>, which lists the habits that the server builds the options of a record card from. The ask guards read
+    /// a GUID option id as the habit that the option stands for (<see cref="AiChoiceSelection.TargetsOf"/>), the repeated
+    /// decision guard reads a GUID item id the same way, and the record card reads a GUID in <c>about</c>. An id that names
+    /// a habit of the person resolves to its full GUID.
     /// </summary>
     public static ReferenceRecordType? AskRecordType(string name, string? container) =>
-        name == "id" && container is "options" or "items" ? ReferenceRecordType.Habit : null;
+        name == AboutArgument || name == "id" && container is "options" or "items" ? ReferenceRecordType.Habit : null;
+
+    /// <summary>The argument of an ask call that lists the habits of a record card. It holds the same references as a typed ID argument.</summary>
+    public const string AboutArgument = "about";
 
     /// <summary>The options that the provider adapter serializes a tool declaration with.</summary>
     private static readonly JsonSerializerOptions DeclarationOptions = new()
@@ -87,7 +92,7 @@ public static partial class ReferenceArguments
             if (node is not JsonObject fields) return;
             if (fields["properties"] is JsonObject properties)
                 foreach (var (name, property) in properties)
-                    if (Typed.ContainsKey(name) && property is JsonObject argument
+                    if ((Typed.ContainsKey(name) || name == AboutArgument) && property is JsonObject argument
                         && argument["description"] is JsonValue description && description.TryGetValue<string>(out var text))
                         argument["description"] = IdWord().Replace(text, match => match.Value.EndsWith('s') ? "references" : "reference");
             foreach (var (_, child) in fields) Walk(child);

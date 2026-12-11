@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -70,9 +71,13 @@ public partial class ProcessUserChatCommandHandler
             return new(null, TypedAskError(call, "ask_invalid_arguments",
                 new Dictionary<string, object?> { ["detail"] = "A choice about records needs a question of 1 to 120 characters and at least 2 distinct records." }));
         var owned = habits.Where(habit => habit.UserId == userId).ToDictionary(habit => habit.Id);
-        var unknown = ids.Count(id => !Guid.TryParse(id, out var parsed) || !owned.ContainsKey(parsed));
-        if (unknown > 0)
-            return new(null, TypedAskError(call, "unknown_record", new Dictionary<string, object?> { ["count"] = unknown }));
+        var unknown = ids.Where(id => !Guid.TryParse(id, out var parsed) || !owned.ContainsKey(parsed)).ToArray();
+        if (unknown.Length > 0)
+            return new(null, TypedAskError(call, "unknown_record", new Dictionary<string, object?>
+            {
+                ["count"] = unknown.Length,
+                ["forms"] = unknown.Select(IdForm).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+            }));
         var choice = kinds.Contains(AiBlockKinds.Choice, StringComparer.Ordinal);
         var form = kinds.Contains(AiBlockKinds.Question, StringComparer.Ordinal);
         if (!choice && !form)
@@ -94,6 +99,9 @@ public partial class ProcessUserChatCommandHandler
                     [.. records.Select(record => new AiQuestionOption(record.Id.ToString(),
                         RecordDetail(record, owned, portuguese, 37) is { } detail ? $"{Shorten(record.Title, 80)} ({detail})" : Shorten(record.Title, 120)))], freeText)]), null);
     }
+
+    /// <summary>The form of an id that names no habit of the person: <c>guid</c>, <c>reference</c> (a short reference) or <c>text</c>. It holds no value of the id.</summary>
+    private static string IdForm(string id) => Guid.TryParse(id, out _) ? "guid" : ReferenceCodes.IsReference(id) ? "reference" : "text";
 
     private static string? RecordDetail(Habit record, IReadOnlyDictionary<Guid, Habit> owned, bool portuguese, int max)
     {
