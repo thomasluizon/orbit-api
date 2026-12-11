@@ -1,6 +1,7 @@
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { checkLandingPage, checkSearchAnswer, run } from './check-agent-search.mjs'
+import { checkLandingPage, checkSearchAnswer, run, userAgent } from './check-agent-search.mjs'
 
 const good = {
   status: 200,
@@ -48,8 +49,9 @@ test('a landing page with a wrong status or content type fails with one line', (
   assert.equal(checkLandingPage({ ...withTag, contentType: 'application/json' }).length, 1)
 })
 
-function fakeFetch(answers) {
-  return async url => {
+function fakeFetch(answers, seen = []) {
+  return async (url, init) => {
+    seen.push(new Headers(init?.headers).get('user-agent'))
     const answer = answers[new URL(url).pathname]
     if (answer instanceof Error) throw answer
     return { status: answer.status, headers: new Headers({ 'content-type': answer.contentType }), text: async () => answer.body }
@@ -65,4 +67,17 @@ test('run returns no failure for two good answers and one line for each failed r
 test('run reports a network error as one line and keeps the other check', async () => {
   const failures = await run(fakeFetch({ '/.well-known/search': new TypeError('fetch failed'), '/': withTag }))
   assert.deepEqual(failures, ['Request to /.well-known/search failed: TypeError'])
+})
+
+test('run sends the fixed user agent on both requests, so the report can leave it out', async () => {
+  const seen = []
+  await run(fakeFetch({ '/.well-known/search': good, '/': withTag }, seen))
+  assert.equal(userAgent, 'orbit-agent-search-check')
+  assert.deepEqual(seen, [userAgent, userAgent])
+})
+
+test('the agent query doc filters out the check by its user agent and not by its query', () => {
+  const doc = readFileSync(new URL('./email-and-bot-protection.md', import.meta.url), 'utf8')
+  assert.ok(doc.includes(`userAgent_neq: "${userAgent}"`))
+  assert.ok(!doc.includes('Drop the rows where'))
 })

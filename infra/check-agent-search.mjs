@@ -2,6 +2,8 @@ import { pathToFileURL } from 'node:url'
 
 const origin = 'https://useorbit.org'
 const query = 'orbit'
+/** Fixed user agent of the daily check. The agent query report filters it out with `userAgent_neq`. */
+export const userAgent = 'orbit-agent-search-check'
 const endpointTag = `<meta name="agent:endpoint" content="${origin}/.well-known/search?q={query}"`
 const timeoutMs = 30_000
 const firstLine = new RegExp(`^# Search results(?: for: "${query}")?$`)
@@ -29,7 +31,7 @@ export function checkLandingPage({ status, contentType, body }) {
 }
 
 async function read(fetchImpl, url) {
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
+  const response = await fetchImpl(url, { headers: { 'user-agent': userAgent }, signal: AbortSignal.timeout(timeoutMs) })
   return { status: response.status, contentType: response.headers.get('content-type') ?? '', body: await response.text() }
 }
 

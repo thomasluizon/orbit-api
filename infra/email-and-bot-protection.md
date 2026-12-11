@@ -75,7 +75,7 @@ Turnstile checks only the waitlist, sign-in and onboarding POST requests in the 
 
 ### Daily check
 
-The job `agent-search` in `.github/workflows/production-plan.yml` runs `node infra/check-agent-search.mjs` once a day. It sends the query `orbit`, so about 30 queries a month are not agent traffic. The check fails when the search answer is not `text/markdown` with a `## <source> (score: <number>)` result, or when `https://useorbit.org/` has no `agent:endpoint` meta tag.
+The job `agent-search` in `.github/workflows/production-plan.yml` runs `node infra/check-agent-search.mjs` once a day. It sends the query `orbit` with the user agent `orbit-agent-search-check`, so about 30 queries a month are not agent traffic. The check fails when the search answer is not `text/markdown` with a `## <source> (score: <number>)` result, or when `https://useorbit.org/` has no `agent:endpoint` meta tag.
 
 ### Agent queries
 
@@ -89,7 +89,7 @@ query AgentQueries($zone: String!, $since: Time!, $until: Time!) {
       httpRequestsAdaptiveGroups(
         limit: 1000
         orderBy: [count_DESC]
-        filter: { datetime_geq: $since, datetime_lt: $until, clientRequestPath: "/.well-known/search" }
+        filter: { datetime_geq: $since, datetime_lt: $until, clientRequestPath: "/.well-known/search", userAgent_neq: "orbit-agent-search-check" }
       ) {
         count
         dimensions {
@@ -102,7 +102,7 @@ query AgentQueries($zone: String!, $since: Time!, $until: Time!) {
 }
 ```
 
-The `clientRequestQuery` value holds the `q` parameter. Drop the rows where `q` equals `orbit`, because the daily check sends them.
+The `clientRequestQuery` value holds the `q` parameter. The filter leaves out the daily check by its user agent `orbit-agent-search-check`. A real agent that searches `orbit` stays in the rows.
 
 Never print the agent queries in a GitHub job summary or log. The repository is public.
 
