@@ -140,3 +140,19 @@ run "image_owner_rejects_capitals" {
   }
   expect_failures = [var.ghcr_owner]
 }
+
+run "agent_search_settings_and_apex_proxy" {
+  command = plan
+  plan_options {
+    target = [cloudflare_zone_setting.search_for_agents, cloudflare_zone_setting.email_obfuscation, cloudflare_dns_record.existing]
+  }
+  assert {
+    condition = alltrue([
+      cloudflare_zone_setting.search_for_agents.value == "on",
+      cloudflare_zone_setting.email_obfuscation.value == "off",
+      cloudflare_dns_record.existing["apex_cname"].proxied == true,
+      alltrue([for key, record in cloudflare_dns_record.existing : record.proxied == false if key != "apex_cname"]),
+    ])
+    error_message = "Search for Agents must be on, email obfuscation must be off, and only the apex CNAME may be proxied."
+  }
+}

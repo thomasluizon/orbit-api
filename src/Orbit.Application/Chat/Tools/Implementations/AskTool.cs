@@ -27,14 +27,6 @@ public sealed class AskTool(
         + "Put the selected form and its fields inside input. "
         + SingleSelectionInstruction + " " + DuplicateTargetsInstruction + " "
         + TargetResolutionInstruction + " " + RestartPlanInstructions.ProposalBoundary + " " + AccountReadInstruction;
-    public const string ChangePlanDescription = "Ask the person one question when the act-or-ask rule of the system prompt calls for it. Put the form and its fields inside input, and set missing_input to the kind of input you ask for. "
-        + "Choice about records: set about to the IDs of the records that fit equally. The server builds one option for each record, with its title, its parent and its place in the app list, as a choice for up to 4 records or as a question form for up to 10 when the client supports it. Set several=true when the person can pick more than one record. "
-        + "Choice with labels: a question and 2 to 4 options that are not records. "
-        + "pickList: the person chooses habits to create, log or skip; it prepares no write. "
-        + "question: 1 to 10 typed questions when several values are missing. "
-        + "For a new habit draft that a create tool returned with a missing field, copy its draft_call_id and missing_field and ask only for that field. "
-        + "Use only a form the client supports. Never ask for approval of a preview. A valid ask ends the reply; send independent writes before it in the same response. "
-        + RestartPlanInstructions.ProposalBoundary;
     public bool IsReadOnly => true;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

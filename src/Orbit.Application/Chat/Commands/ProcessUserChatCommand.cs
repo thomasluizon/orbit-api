@@ -4,6 +4,7 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Grounding;
+using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
@@ -117,6 +118,7 @@ public enum ActionStatus { Success, Failed, Suggestion, NeedsClarification }
 /// <summary>
 /// Groups AI-related dependencies to reduce constructor parameter count (S107).
 /// </summary>
+/// <param name="ChangeShape">The declaration shape of the typed change list on the <c>ai_change_plan</c> path.</param>
 public record ChatAiDependencies(
     IAiIntentService IntentService,
     AiToolRegistry ToolRegistry,
@@ -164,7 +166,8 @@ public partial class ProcessUserChatCommandHandler(
     IAppConfigService appConfig,
     IContentModerationService moderation,
     IConversationTurnRecorder? conversationRecorder = null, ReadBlockFactory? readBlocks = null,
-    TimeProvider? timeProvider = null, IConversationOfferStore? offerStore = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
+    TimeProvider? timeProvider = null, IConversationOfferStore? offerStore = null,
+    ChatReferenceDependencies? references = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
 {
     private static class PartKinds
     {
@@ -189,6 +192,7 @@ public partial class ProcessUserChatCommandHandler(
         CancellationToken cancellationToken)
     {
         using var timer = ChatTurnTimer.Begin(timeProvider ?? TimeProvider.System);
+        using var referenceTurn = BeginReferenceTurn(request);
         using var reads = new ChatTurnReadScope(request.UserId,
             await data.UserRepository.GetByIdAsync(request.UserId, cancellationToken));
         ChatEvalTraceCollector? evalTrace = null;
@@ -238,10 +242,21 @@ public partial class ProcessUserChatCommandHandler(
             logger.LogDebug("AI turn timing {Phases} total {TotalMilliseconds} ms",
                 JsonSerializer.Serialize(timing.Phases, ChatStreamEvent.SerializerOptions), timing.TotalMilliseconds);
         }
+        if (response.IsSuccess)
+            response = Result.Success(await SameTitleDetailWriter.WriteAsync(response.Value, request.ClientContext,
+                reads.User?.Language, () => ReadAccountHabitsAsync(request.UserId, cancellationToken)));
         return response.IsSuccess && evalTrace is not null
             ? Result.Success(response.Value with { EvalTrace = evalTrace.Build(timer.Complete()) })
             : response;
     }
+
+    /// <summary>
+    /// Each habit of the account, for the app list order of a same-title group. The turn snapshot serves the read
+    /// until a write of the turn invalidates it.
+    /// </summary>
+    private async Task<IReadOnlyList<Habit>> ReadAccountHabitsAsync(Guid userId, CancellationToken ct) =>
+        ChatTurnReadScope.For(userId)?.Habits
+        ?? await data.HabitRepository.FindAsync(habit => habit.UserId == userId, ct);
 
     private async Task<IReadOnlyList<string>> ResolveTurnFeatureFlagsAsync(Guid userId, CancellationToken ct)
     {
@@ -273,7 +288,7 @@ public partial class ProcessUserChatCommandHandler(
                     recording.HabitDraft = prepared.HabitDraft;
                     recording.Enabled = !prepared.IsReplay;
                     recording.MessageAllowanceConsumed = prepared.MessageAllowanceConsumed;
-                }, recording.ToolCalls.Add, execution.PendingClarificationStore);
+                }, recording.ToolCalls.Add, execution.PendingClarificationStore, ai.ToolRegistry);
             return await answerService.ExecuteAsync(request, prepared =>
             {
                 if (prepared.ModeratedInput is { } flaggedInput)
@@ -501,6 +516,7 @@ public partial class ProcessUserChatCommandHandler(
 
         request = ApplyClientKillFlags(request, context.EnabledFeatureFlags);
         CaptureFollowUpSentEvent(request, context.User);
+        SeedReferences(context);
 
         var userLanguage = context.Language;
         GroundingTurn groundingTurn;

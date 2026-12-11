@@ -132,14 +132,15 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupExistingParents(language);
         EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording);
         var create = new CreateHabitTool(_userDateService, _mediator);
-        var handler = CreateHandler(create, RealAskTool());
+        var handler = CreateHandler(create, new BulkCreateHabitsTool(_mediator), RealAskTool());
         var title = language == "en" ? "Walking habit" : "Hábito de caminhada";
         var clarificationId = Guid.NewGuid();
         _pendingClarificationStore.CreateAsync(UserId, create.Name, Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(clarificationId);
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<AgentClientContext?>()).Returns(clarificationId);
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        SetupAiResponse(ToolResponse(create.Name, "new-draft", JsonSerializer.Serialize(new { title })) with { ConversationContext = new() });
+        SetupAiResponse(ChangeList(ChangeDeclarationShape.Kinds, null, false,
+            ("new-draft", "bulk_create_habits", new { habits = new[] { new { title } } })));
         var conversations = new List<AiConversationContext>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Do<AiConversationContext>(conversations.Add),
                 Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())

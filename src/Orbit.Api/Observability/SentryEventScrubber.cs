@@ -1,3 +1,4 @@
+using Npgsql;
 using Sentry;
 using Sentry.Protocol;
 using Orbit.Infrastructure.AI;
@@ -6,6 +7,8 @@ namespace Orbit.Api.Observability;
 
 internal static class SentryEventScrubber
 {
+    private const string HangfireServerLogger = "Hangfire.Processing.BackgroundExecution";
+
     private const string RedactedMarker = "[Filtered]";
 
     private static readonly string[] SensitiveKeyFragments =
@@ -24,12 +27,24 @@ internal static class SentryEventScrubber
             && request.Options.TryGetValue(ContentModerationService.HandlesFailedResponse, out var handled) && handled)
             return null;
 
+        if (IsTransientDatabaseFailureOfHangfireServer(sentryEvent))
+            return null;
+
         ScrubUser(sentryEvent);
         ScrubRequest(sentryEvent);
         ScrubResponse(sentryEvent);
         ScrubExtra(sentryEvent);
         return sentryEvent;
     }
+
+    /// <summary>
+    /// Hangfire logs a server process that keeps failing at Error, and it retries by itself. A transient
+    /// database failure under that logger is a restart, not a defect. A request has no such logger and still reports.
+    /// https://github.com/HangfireIO/Hangfire/blob/main/src/Hangfire.Core/Processing/BackgroundExecution.cs
+    /// </summary>
+    private static bool IsTransientDatabaseFailureOfHangfireServer(SentryEvent sentryEvent) =>
+        sentryEvent.Logger == HangfireServerLogger
+        && sentryEvent.Exception is NpgsqlException { IsTransient: true };
 
     private static void ScrubUser(SentryEvent sentryEvent)
     {

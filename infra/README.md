@@ -27,7 +27,8 @@ The main Terraform state owns the Render production resources and the staging se
 
 - `production.tf` imports the live API and declares the production services. `staging.tf` declares the staging services.
 - `configuration.tf` owns the environment groups and their SSM inputs.
-- `cloudflare.tf`, `ses.tf` and `uploads.tf` own the DNS and Turnstile, the SES identities, and the S3 uploads bucket with its IAM users.
+- `cloudflare.tf`, `ses.tf` and `uploads.tf` own the DNS, the zone settings and Turnstile, the SES identities, and the S3 uploads bucket with its IAM users.
+
 - `staging-database/` is a separate Terraform root. It owns only the staging Postgres, its environment group, and the link to the staging API.
 
 The Render provider reads `RENDER_API_KEY`. The Cloudflare provider reads `CLOUDFLARE_API_TOKEN`. The AWS provider uses the default credential chain in `us-east-2`. The main S3 state holds decrypted SecureString values, so restrict access to it. Keep the import block of the API.

@@ -10,6 +10,7 @@
   <Folder Name="/bench/">
     <Project Path="bench/Orbit.Benchmarks/Orbit.Benchmarks.csproj" />
     <Project Path="bench/Orbit.ProactiveProbe/Orbit.ProactiveProbe.csproj" />
+    <Project Path="bench/Orbit.ChangeListProbe/Orbit.ChangeListProbe.csproj" />
     <Project Path="bench/Orbit.RateLimitProof/Orbit.RateLimitProof.csproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -86,7 +86,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().Be(ChangePlanToolDescriptions.ForSelection);
         queryProperties.GetProperty("limit").GetProperty("maximum").GetInt32().Should().Be(200);
         var ask = Declaration(request, "ask");
-        ask.GetProperty("description").GetString().Should().Be(AskTool.ChangePlanDescription);
+        ask.GetProperty("description").GetString().Should().Be(ChangePlanToolDescriptions.Ask);
         var forms = ask.GetProperty("parameters").GetProperty("properties").GetProperty("input").GetProperty("anyOf").EnumerateArray().ToArray();
         static bool Has(JsonElement form, string field) => form.GetProperty("properties").TryGetProperty(field, out _);
         forms.Count(form => Has(form, "about")).Should().Be(1);

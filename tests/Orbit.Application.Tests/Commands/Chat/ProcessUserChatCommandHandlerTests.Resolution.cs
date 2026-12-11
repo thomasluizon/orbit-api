@@ -335,8 +335,9 @@ public partial class ProcessUserChatCommandHandlerTests
         if (changePlan)
             EnableChangePlan();
         var bulk = new BulkCreateHabitsTool(_mediator);
-        var handler = CreateHandler(bulk);
-        var held = HoldReplayWrites(bulk);
+        var create = new CreateHabitTool(_userDateService, _mediator);
+        var handler = CreateHandler(bulk, create);
+        var held = HoldReplayWrites(bulk, create);
         if (waiting)
         {
             _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);

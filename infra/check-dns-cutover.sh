@@ -16,11 +16,10 @@ normalize_answers() {
   sed -E 's/"[[:space:]]+"//g; s/^"//; s/"$//' | sort
 }
 
-render_addresses=$(dig "$apex_target" A +noall +answer +time=2 +tries=1 | awk '$4 == "A" {print $5}' | sort)
-cloudflare_addresses=$(dig "@$cloudflare_nameserver" useorbit.org A +noall +answer +time=2 +tries=1 | awk '$4 == "A" {print $5}' | sort)
+apex_page=$(curl -fsS --max-time 30 https://useorbit.org/ || true)
 
-if [[ -z "$render_addresses" || "$render_addresses" != "$cloudflare_addresses" ]]; then
-  printf 'Mismatch: useorbit.org flattened A\nRender target: %s\nCloudflare: %s\n' "$render_addresses" "$cloudflare_addresses" >&2
+if [[ "$apex_page" != *'<meta name="agent:endpoint"'* ]]; then
+  printf 'Mismatch: https://useorbit.org/ has no agent:endpoint meta tag, so the apex does not pass through the Orbit zone\nApex target: %s\n' "$apex_target" >&2
   status=1
 fi
 
@@ -52,7 +51,7 @@ google._domainkey.useorbit.org TXT
 RECORDS
 
 if [[ $status -eq 0 ]]; then
-  printf 'The landing and web records match Render and the remaining DNS answers match the Spaceship zone.\n'
+  printf 'The apex carries the Orbit zone meta tag, the web and www records match Render, and the remaining DNS answers match the Spaceship zone.\n'
 fi
 
 exit "$status"

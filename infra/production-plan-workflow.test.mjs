@@ -170,3 +170,10 @@ test('both landing sites build from the organization repository', () => {
     assert.deepEqual(urls, ['https://github.com/orbit-habits/orbit-landing-page'], file)
   }
 })
+test('the agent-search job runs the check with a read-only token, no environment and no secret', () => {
+  const job = workflow.split('\n  agent-search:\n')[1]
+  assert.ok(job, 'The workflow needs the job agent-search')
+  assert.match(job, /run: node infra\/check-agent-search\.mjs/)
+  assert.match(job, /permissions:\n      contents: read/)
+  assert.doesNotMatch(job, /environment:|secrets\.|id-token/)
+})

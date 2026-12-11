@@ -66,7 +66,6 @@ public partial class CreateHabitCommandHandler(
             return gateResult.PropagateError<Guid>();
 
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
-        var dueDate = HabitScheduleService.InitialDueDate(today, request.DueDate, request.StartDate, opts.Days);
 
         var siblings = await repos.HabitRepository.FindAsync(
             h => h.UserId == request.UserId && h.ParentHabitId == null && !h.IsDeleted,
@@ -75,11 +74,14 @@ public partial class CreateHabitCommandHandler(
             ? 0
             : siblings.Max(h => h.Position ?? -1) + 1;
 
-        var weekStartDay = request.StartDate.HasValue
-            ? await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken) : 1;
         var schedule = LegacyHabitSchedule.Resolve(request.IsGeneral, opts.IsFlexible, request.FrequencyUnit, request.FrequencyQuantity, request.IsBadHabit, opts.Days, request.IntervalWeeks);
         if (schedule.IsFailure)
             return schedule.PropagateError<Guid>();
+
+        var (startDate, requestedDueDate) = OneTimeStartDate.Stored(schedule.Value, request.StartDate, request.DueDate);
+        var dueDate = HabitScheduleService.InitialDueDate(today, requestedDueDate, startDate, opts.Days);
+        var weekStartDay = startDate.HasValue
+            ? await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken) : 1;
 
         var habitResult = Habit.Create(new HabitCreateParams(schedule.Value,
             request.UserId,
@@ -103,7 +105,7 @@ public partial class CreateHabitCommandHandler(
             RepeatReminder: opts.RepeatReminder,
             Position: nextPosition,
             IntervalWeeks: request.IntervalWeeks,
-            StartDate: request.StartDate,
+            StartDate: startDate,
             WeekStartDay: weekStartDay,
             MonthDays: request.MonthDays));
 
@@ -111,7 +113,7 @@ public partial class CreateHabitCommandHandler(
             return habitResult.PropagateError<Guid>();
 
         var habit = habitResult.Value;
-        if (request.StartDate.HasValue)
+        if (startDate.HasValue)
         {
             if (habit.Schedule != HabitSchedule.Flexible)
             {
@@ -127,7 +129,7 @@ public partial class CreateHabitCommandHandler(
         if (featureGate.IsFailure)
             return featureGate.PropagateError<Guid>();
 
-        var subResult = await CreateSubHabitsAsync(request, habit, opts, cancellationToken);
+        var subResult = await CreateSubHabitsAsync(request, habit, opts, (startDate, requestedDueDate), cancellationToken);
         if (subResult.IsFailure)
             return subResult.PropagateError<Guid>();
 
@@ -161,7 +163,7 @@ public partial class CreateHabitCommandHandler(
 
     private async Task<Result> CreateSubHabitsAsync(
         CreateHabitCommand request, Habit parent,
-        HabitCommandOptions opts, CancellationToken cancellationToken)
+        HabitCommandOptions opts, (DateOnly? StartDate, DateOnly? DueDate) stored, CancellationToken cancellationToken)
     {
         if (request.SubHabits is not { Count: > 0 })
             return Result.Success();
@@ -175,18 +177,18 @@ public partial class CreateHabitCommandHandler(
                 subTitle,
                 request.FrequencyUnit,
                 request.FrequencyQuantity,
-                request.StartDate ?? request.DueDate ?? parent.NextDueDate,
+                stored.StartDate ?? stored.DueDate ?? parent.NextDueDate,
                 ParentHabitId: parent.Id,
                 EndDate: opts.EndDate,
                 Position: subPosition++,
                 IntervalWeeks: request.IntervalWeeks,
-                StartDate: request.StartDate,
+                StartDate: stored.StartDate,
                 MonthDays: request.MonthDays));
 
             if (childResult.IsFailure)
                 return childResult.PropagateError();
 
-            if (request.StartDate.HasValue)
+            if (stored.StartDate.HasValue)
                 childResult.Value.InheritResolvedOccurrence(parent);
 
             await repos.HabitRepository.AddAsync(childResult.Value, cancellationToken);
@@ -234,30 +236,16 @@ public partial class CreateHabitCommandHandler(
         return Result.Success<IReadOnlyList<Guid>>([]);
     }
 
-    private async Task ProcessGamificationSafeAsync(Guid userId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await gamificationService.ProcessHabitCreated(userId, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            LogGamificationHabitCreationFailed(logger, ex, userId);
-        }
-    }
+    private Task ProcessGamificationSafeAsync(Guid userId, CancellationToken cancellationToken) =>
+        BestEffortEffect.RunAsync(unitOfWork,
+            ct => gamificationService.ProcessHabitCreated(userId, ct),
+            exception => LogGamificationHabitCreationFailed(logger, exception, userId), cancellationToken);
 
-    private async Task ProcessOnboardingChecklistSafeAsync(
-        Guid userId, OnboardingChecklistSignal signal, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await gamificationService.ProcessOnboardingChecklistAsync(userId, signal, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            LogOnboardingChecklistFailed(logger, ex, userId);
-        }
-    }
+    private Task ProcessOnboardingChecklistSafeAsync(
+        Guid userId, OnboardingChecklistSignal signal, CancellationToken cancellationToken) =>
+        BestEffortEffect.RunAsync(unitOfWork,
+            ct => gamificationService.ProcessOnboardingChecklistAsync(userId, signal, ct),
+            exception => LogOnboardingChecklistFailed(logger, exception, userId), cancellationToken);
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Gamification processing failed for habit creation by user {UserId}")]
     private static partial void LogGamificationHabitCreationFailed(ILogger logger, Exception ex, Guid userId);
