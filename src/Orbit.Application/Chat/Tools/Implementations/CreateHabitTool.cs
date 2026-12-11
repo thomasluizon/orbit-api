@@ -283,12 +283,14 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
         if (schedule.IsFailure)
             return schedule.PropagateError<HabitCreateParams>();
 
+        var (subStartDate, foldedDueDate) = OneTimeStartDate.Stored(schedule.Value, JsonArgumentParser.ParseDateOnly(sub, StartDate), subDueDate);
+
         return Domain.Common.Result.Success(new HabitCreateParams(schedule.Value,
             userId,
             JsonArgumentParser.GetOptionalString(sub, TitleProperty) ?? "Untitled",
             frequencyUnit,
             frequencyQuantity,
-            subDueDate ?? parentDueDate,
+            foldedDueDate ?? parentDueDate,
             JsonArgumentParser.GetOptionalString(sub, "description"),
             Days: subDays,
             IsBadHabit: JsonArgumentParser.GetOptionalBool(sub, "is_bad_habit") ?? false,
@@ -305,6 +307,7 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
             Emoji: JsonArgumentParser.GetOptionalString(sub, "emoji"),
             ChecklistItems: JsonArgumentParser.ParseChecklistItems(sub),
             IntervalWeeks: intervalWeeks,
+            StartDate: schedule.Value == HabitSchedule.OneTime ? subStartDate : null,
             MonthDays: monthDays));
     }
 
