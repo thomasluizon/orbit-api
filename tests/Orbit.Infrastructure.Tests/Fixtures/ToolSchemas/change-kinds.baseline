@@ -1,5 +1,5 @@
 # The pinned provider declarations of the kinds shape (thomasluizon/orbit-tickets#2160), one line for each client catalog.
 # ChangeListCatalogTests prints the current line. Replace a line only after you review the schema change that moved it.
-kinds legacy tools=65 tokens=27995 S=8401 depth=3 orbit_write_complete=41 suggested_fields=0 orbit_dismissed_offer_keys=0 sha256=10bf18c222a4527c15c19f2d215251decd8577e73a42e767495fc85de6a4638a
-kinds composition tools=66 tokens=32155 S=9525 depth=4 orbit_write_complete=41 suggested_fields=0 orbit_dismissed_offer_keys=0 sha256=c8daf48b1f2983a8dbff8aa6b9db6b3a34b61ff01a78f9422a8ed529be85f561
-kinds offers tools=66 tokens=35132 S=11700 depth=4 orbit_write_complete=41 suggested_fields=5 orbit_dismissed_offer_keys=66 sha256=998325680c0ccabc9ef8c359d4dfbd4cc270032e24fffc31d85f47b66f9cf6cb
+kinds legacy tools=65 tokens=28006 S=8401 depth=3 orbit_write_complete=41 suggested_fields=0 orbit_dismissed_offer_keys=0 sha256=6ec60b708e3423c8abbcc11687797d18f721e724b2fba0cf51cadb1cf2eb37a6
+kinds composition tools=66 tokens=32166 S=9525 depth=4 orbit_write_complete=41 suggested_fields=0 orbit_dismissed_offer_keys=0 sha256=0b54f2a806bf977ae8ae9483e159f4148280796cf2dff657f7ff20829ed214de
+kinds offers tools=66 tokens=35143 S=11700 depth=4 orbit_write_complete=41 suggested_fields=5 orbit_dismissed_offer_keys=66 sha256=fe156217cb2dd4ae06614f065b05536b6c0f3a3eb8657faf062b69bc064ee140
