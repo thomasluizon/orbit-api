@@ -205,6 +205,14 @@ public partial class ProcessUserChatCommandHandlerTests
             names.Should().Contain("bulk_delete_habits").And.NotContain(ChangeDeclarations.WrapperName);
     }
 
+    /// <summary>
+    /// A change of the kinds shape is a call of its own, so the chat boundary turns it down with <c>unknown_reference</c>
+    /// (#2154). The wrapper holds its changes in one call that the boundary keeps whole, so the ownership check of the
+    /// write turns down the change.
+    /// </summary>
+    private static string UnknownTargetCode(ChangeDeclarationShape shape) => shape == ChangeDeclarationShape.Kinds
+        ? "unknown_reference:bulk_update_habits:habit" : "target_not_owned:bulk_update_habits:habit";
+
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
@@ -224,7 +232,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var errors = run.ToolResults.Should().ContainSingle().Subject.Where(result => !result.Success).Select(ErrorsOf)
             .Should().NotBeEmpty().And.Subject.SelectMany(list => list).Distinct().ToArray();
         errors.Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "rename-c"
-            && error.Code == "target_not_owned:bulk_update_habits:habit");
+            && error.Code == UnknownTargetCode(shape));
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
@@ -265,7 +273,7 @@ public partial class ProcessUserChatCommandHandlerTests
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty("the server holds nothing of a list with an error");
         run.ToolResults.Should().ContainSingle().Subject.Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
             .Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "unknown"
-                && error.Code == "target_not_owned:bulk_update_habits:habit");
+                && error.Code == UnknownTargetCode(shape));
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
@@ -278,7 +286,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync(shape, language,
             children => ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
-                RenameChange("rename", [children[0].Id, CutShort(children[1].Id), children[2].Id, children[3].Id])),
+                RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
             children => [ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
 
@@ -297,7 +305,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangeList_ASecondFailedListEndsTheTurnWithNoPreviewAndSaysSo(ChangeDeclarationShape shape, string language)
     {
         var failing = (Habit[] children) => ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
-            RenameChange("rename", [children[0].Id, CutShort(children[1].Id)]));
+            RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
         var run = await RunChangeListAsync(shape, language, failing, children => [failing(children), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);

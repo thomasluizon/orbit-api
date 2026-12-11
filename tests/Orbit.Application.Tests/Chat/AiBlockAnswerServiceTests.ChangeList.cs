@@ -37,6 +37,7 @@ public partial class AiBlockAnswerServiceTests
         var items = Enumerable.Range(0, 4).Select(i => new AiBlockItem(i.ToString(), "Habit " + i,
             action == "create_habits" ? JsonSerializer.SerializeToElement(new { title = "Habit " + i })
                 : JsonSerializer.SerializeToElement(new { habit_id = Guid.NewGuid(), date = "2026-04-03" }))).ToArray();
+        var client = new AgentClientContext(SupportsParts: true, ConversationId: Guid.NewGuid());
         var requests = new List<AgentExecuteOperationRequest>();
         var responses = new List<PendingAgentOperation>();
         PendingAgentOperation? current = null;
@@ -58,7 +59,7 @@ public partial class AiBlockAnswerServiceTests
                 Substitute.For<IPendingAgentOperationStore>(), _dates, clarifications: _clarifications, registry: PickListKinds);
 
             var result = await service.PrepareAsync(Request(block.Id, ["3", "1"]) with
-            { ClientContext = new(SupportsParts: true, ConversationId: Guid.NewGuid()) }, default);
+            { ClientContext = client }, default);
 
             result.IsSuccess.Should().BeTrue(result.Error);
             responses.Add(result.Value.Response!.PendingOperations.Should().ContainSingle().Subject);
@@ -69,7 +70,7 @@ public partial class AiBlockAnswerServiceTests
         requests[1].OperationId.Should().Be("bulk_" + action).And.Be(requests[0].OperationId);
         requests[1].Arguments.GetRawText().Should().Be(requests[0].Arguments.GetRawText());
         requests[1].PreviewOnly.Should().BeTrue();
-        requests[1].ClientContext.Should().Be(requests[0].ClientContext, "the call stays as it is until #2155 passes the context");
+        requests.Should().OnlyContain(request => request.ClientContext == client, "both paths pass the client context of the answer (#2155)");
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
     }
 

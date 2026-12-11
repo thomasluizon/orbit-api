@@ -113,7 +113,7 @@ public partial class ProcessUserChatCommandHandler
         }
 
         ct.ThrowIfCancellationRequested();
-        var continued = await ai.IntentService.ContinueWithToolResultsAsync(response.ConversationContext!, toolResults, streamSink, ct);
+        var continued = await Model.ContinueWithToolResultsAsync(response.ConversationContext!, toolResults, streamSink, ct);
         if (continued.IsSuccess)
             return new ToolRoundResult(continued.Value);
         LogContinueWithToolResultsFailed(logger, continued.Error);

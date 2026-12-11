@@ -55,7 +55,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync(shape, language,
             children => ChangeList(shape, null, false, DeleteChange("delete", children[4..])),
-            children => [ChangeList(shape, null, true, RenameChange("rename", [children[0].Id, CutShort(children[1].Id), children[2].Id, children[3].Id])),
+            children => [ChangeList(shape, null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
                 ChangeList(shape, null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
@@ -80,7 +80,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_ASecondFailedListWithdrawsThePreviewOfAnEarlierRoundAndSaysSo(ChangeDeclarationShape shape, string language)
     {
-        var failing = (Habit[] children) => ChangeList(shape, null, true, RenameChange("rename", [children[0].Id, CutShort(children[1].Id)]));
+        var failing = (Habit[] children) => ChangeList(shape, null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
         var run = await RunChangeListAsync(shape, language,
             children => ChangeList(shape, null, false, DeleteChange("delete", children[4..])),
             children => [failing(children), failing(children), Text(language)]);

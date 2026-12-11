@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var clarificationId = Guid.NewGuid();
         PendingClarificationData? stashed = null;
         _pendingClarificationStore.CreateAsync(UserId, create.Name, Arg.Any<string>(), Arg.Any<string>(),
-                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<AgentClientContext?>())
             .Returns(call =>
             {
                 stashed = new(create.Name, call.ArgAt<string>(2), call.ArgAt<string>(3),
