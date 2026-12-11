@@ -71,4 +71,5 @@ tooling reads a file at that commit.
 - [HabitRanking.md](HabitRanking.md)
 - [Onboarding.md](Onboarding.md)
 - [QuestionBlocks.md](QuestionBlocks.md)
+- [SameTitleDetail.md](SameTitleDetail.md)
 - [ServerConversations.md](ServerConversations.md)

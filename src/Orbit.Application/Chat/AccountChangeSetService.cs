@@ -23,14 +23,14 @@ public sealed class AccountChangeSetService(IPendingAgentOperationStore store,
         var eligible = new List<PendingAgentOperationExecution>();
         foreach (var operation in operations)
             if (store.GetExecution(userId, operation.Id) is { } member
-                && await AiToolAtomicity.SupportsAsync(registry.GetTool(member.OperationId), userId, member.Arguments, ct))
+                && AiToolAtomicity.Supports(registry.GetTool(member.OperationId), member.Arguments))
                 eligible.Add(member);
         var members = eligible.ToArray();
         if (members.Length < 2 || members.Any(member => member.RequiresReproposal)) return null;
         if (requireAllMembers && members.Length != operations.Count) return null;
         var arguments = AccountChangeSet.BuildArguments(members);
-        var preview = await AccountChangeSet.PreviewAsync(userId, arguments, previewer, ct, clientContext);
-        if (preview is null) return null;
+        var previewed = await previewer.PreviewAsync(userId, AccountChangeSet.OperationName, arguments, ct, clientContext);
+        if (previewed.IsFailure || previewed.Value is not { Items: { Count: > 0 } } preview) return null;
         var capability = catalog.GetCapability(AccountChangeSet.CapabilityId)
             ?? throw new InvalidOperationException("The account changes capability is missing.");
         capability = capability with

@@ -1,10 +1,13 @@
+using System.Net.Sockets;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using Npgsql;
 using Orbit.Api.Extensions;
+using Orbit.Api.Observability;
 using Sentry;
 using Sentry.AspNetCore;
 
@@ -17,11 +20,13 @@ namespace Orbit.Infrastructure.Tests.Observability;
 [Collection("Sentry SDK")]
 public class SentryLogLevelRuleTests
 {
+    private const string HangfireServerCategory = "Hangfire.Processing.BackgroundExecution";
     private const string UnlistedCategory = "Orbit.Api.Probe.UnlistedCategory";
 
     [Theory]
     [InlineData("Orbit.Api.Middleware.UnhandledExceptionHandler")]
     [InlineData("Microsoft.EntityFrameworkCore.Database.Command")]
+    [InlineData("Microsoft.EntityFrameworkCore.Database.Connection")]
     [InlineData("Microsoft.EntityFrameworkCore.Update")]
     [InlineData("Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService")]
     public void CategoryRuleAtNone_KeepsItsLogsOutOfSentryBreadcrumbsAndEvents(string category)
@@ -68,6 +73,51 @@ public class SentryLogLevelRuleTests
             .Which.Message!.Formatted.Should().Be("Unlisted probe error");
     }
 
+    [Fact]
+    public void HangfireServerLog_WithTransientConnectionFailure_CreatesZeroSentryEvents()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(HangfireServerCategory).LogError(
+            new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()), "Server process failed");
+
+        capture.Events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void HangfireServerLog_WithShuttingDownPostgresException_CreatesZeroSentryEvents()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(HangfireServerCategory).LogError(
+            new PostgresException("terminating connection", "FATAL", "FATAL", "57P03", "the database system is shutting down"),
+            "Server process failed");
+
+        capture.Events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void HangfireServerLog_WithOtherException_CreatesOneSentryEvent()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(HangfireServerCategory).LogError(
+            new InvalidOperationException("probe"), "Server process failed");
+
+        capture.Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void OtherCategoryLog_WithTransientConnectionFailure_CreatesOneSentryEvent()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(UnlistedCategory).LogError(
+            new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()), "Request path failed");
+
+        capture.Events.Should().ContainSingle();
+    }
+
     private sealed class SentryCapture : IDisposable
     {
         private readonly WebApplication _app;
@@ -111,9 +161,10 @@ public class SentryLogLevelRuleTests
                     breadcrumbs.Add(breadcrumb);
                     return null;
                 });
-                options.SetBeforeSend(sentryEvent =>
+                options.SetBeforeSend((sentryEvent, hint) =>
                 {
-                    events.Add(sentryEvent);
+                    if (SentryEventScrubber.Scrub(sentryEvent, hint) is { } reported)
+                        events.Add(reported);
                     return null;
                 });
             });

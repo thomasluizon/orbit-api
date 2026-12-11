@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -32,6 +33,28 @@ public partial class ProcessUserChatCommandHandler
 
         /// <summary>The marker that the prompt request and the provider request carry.</summary>
         public abstract bool ChangePlan { get; }
+
+        /// <summary>The path text of the system prompt after the static prompt: the plan instruction of the old path.</summary>
+        public abstract string TurnInstruction(ProcessUserChatCommandHandler handler);
+
+        /// <summary>The system prompt with the terminal write directive that the old path appends.</summary>
+        public abstract string WithTerminalDirective(string systemPrompt);
+
+        /// <summary>The tool declarations of the turn, in name order.</summary>
+        public abstract List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context);
+
+        /// <summary>The round driver that runs the tool calls of one model response.</summary>
+        public abstract Task<ToolRoundResult> ProcessRoundAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, int iteration,
+            long totalBudgetTokens, ICallCorrection? correction, string? language, Func<AiStreamEvent, Task>? streamSink,
+            CancellationToken ct);
+
+        /// <summary>Whether a bulk creation beside a read waits for the next round.</summary>
+        public abstract bool DefersCreationBesideRead { get; }
+
+        /// <summary>Whether the turn leaves a part of the request, so it withdraws what it prepared.</summary>
+        public abstract bool LeavesPartOfTheRequest(ProcessUserChatCommandHandler handler, ToolExecutionAccumulator results);
 
         public abstract (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request);
 
@@ -114,6 +137,42 @@ public partial class ProcessUserChatCommandHandler
     private class LegacyTurnPolicy : TurnPolicy
     {
         public override bool ChangePlan => false;
+
+        public override string TurnInstruction(ProcessUserChatCommandHandler handler) => PlanToolDeclaration.Instruction;
+
+        public override string WithTerminalDirective(string systemPrompt) =>
+            string.Join(Environment.NewLine, systemPrompt, TerminalWriteDirective.Instruction);
+
+        public override List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context)
+        {
+            var declarations = availableTools
+                .OrderBy(tool => tool.Name, StringComparer.Ordinal)
+                .Select(tool => (object)new
+                {
+                    name = tool.Name,
+                    description = ToolDescription(tool),
+                    parameters = ToolSchema(tool, request.ClientContext, UsesComposition(request, context))
+                })
+                .ToList();
+            if (declarations.Count > 0)
+                declarations.Add(PlanToolDeclaration.Declaration);
+            return declarations
+                .OrderBy(declaration => JsonSerializer.SerializeToElement(declaration).GetProperty("name").GetString(), StringComparer.Ordinal)
+                .ToList();
+        }
+
+        public override Task<ToolRoundResult> ProcessRoundAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, int iteration,
+            long totalBudgetTokens, ICallCorrection? correction, string? language, Func<AiStreamEvent, Task>? streamSink,
+            CancellationToken ct) =>
+            handler.ProcessToolCallsAsync(response, request, context, results, iteration, totalBudgetTokens, correction,
+                language, streamSink, ct);
+
+        public override bool DefersCreationBesideRead => true;
+
+        public override bool LeavesPartOfTheRequest(ProcessUserChatCommandHandler handler, ToolExecutionAccumulator results) =>
+            handler.LeavesPartOfTheOldRequest(results);
 
         public override (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request) =>
             ChatFaqCache.TryMatchFaqKey(request.Message);

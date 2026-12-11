@@ -47,24 +47,49 @@ public interface IArgumentCheckTool
 }
 
 /// <summary>
-/// A tool whose database writes share the executor's unit of work.
-/// Atomic bundles additionally require a route that cannot trigger external effects,
-/// including effects dispatched indirectly by application commands.
+/// A write tool whose database writes share the executor's unit of work, so it joins a change set. Its effects
+/// outside the database wait for the commit through AfterCommit. The referral reward job is the exception: it is
+/// enqueued before the commit and fails while the referral stays pending. A provider call does not wait for the
+/// commit (<see cref="IProviderCallTool"/>). A shape that writes no row joins no set (<see cref="IExternalShapeTool"/>).
 /// </summary>
-public interface ITransactionalAiTool
-{
-    bool SupportsAtomicExecution(JsonElement arguments) => false;
+public interface ITransactionalAiTool;
 
-    Task<bool> SupportsAtomicExecutionAsync(Guid userId, JsonElement arguments, CancellationToken ct) =>
-        Task.FromResult(SupportsAtomicExecution(arguments));
+/// <summary>
+/// A transactional tool with an argument shape that calls a model provider. The executor opens no transaction
+/// for such a call, because an open transaction holds its connection and its row locks for the whole provider
+/// call. The tool then commits its own writes. A held call stores arguments that need no provider call, so a
+/// change set member never has this shape.
+/// </summary>
+public interface IProviderCallTool
+{
+    bool CallsProvider(JsonElement arguments);
+}
+
+/// <summary>
+/// A transactional tool with one argument shape that writes no row and reports an effect outside the database in
+/// its result. That shape never joins a change set, and the executor opens no transaction for it.
+/// </summary>
+public interface IExternalShapeTool
+{
+    bool HasExternalShape(JsonElement arguments);
 }
 
 public static class AiToolAtomicity
 {
-    public static Task<bool> SupportsAsync(IAiTool? tool, Guid userId, JsonElement arguments, CancellationToken ct) =>
-        tool is ITransactionalAiTool transactional
-            ? transactional.SupportsAtomicExecutionAsync(userId, arguments, ct) : Task.FromResult(false);
+    /// <summary>
+    /// True when a call of <paramref name="tool"/> with <paramref name="arguments"/> writes to the database only, so
+    /// it runs in the executor's unit of work and can join a change set.
+    /// </summary>
+    public static bool Supports(IAiTool? tool, JsonElement arguments) =>
+        tool is ITransactionalAiTool && !(tool is IExternalShapeTool shape && shape.HasExternalShape(arguments));
 }
+
+/// <summary>
+/// A write tool with an effect outside the database, such as a payment provider, an email or a calendar provider.
+/// It never joins a change set.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class ExternalEffectToolAttribute : Attribute;
 
 public record ToolResult(
     bool Success,

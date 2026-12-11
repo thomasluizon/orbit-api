@@ -39,6 +39,8 @@ public partial class AiBlockAnswerServiceTests
             action == "create_habits" ? JsonSerializer.SerializeToElement(new { title = "Habit " + i })
                 : JsonSerializer.SerializeToElement(new { habit_id = Guid.NewGuid(), date = "2026-04-03" }))).ToArray();
         var requests = new List<AgentExecuteOperationRequest>();
+        var conversation = new PendingOperationConversation(Guid.NewGuid(), new DateTime(2026, 4, 3, 9, 0, 0, DateTimeKind.Utc));
+        var clientContext = new AgentClientContext(SupportsParts: true, ConversationId: Guid.NewGuid());
         var responses = new List<PendingAgentOperation>();
         PendingAgentOperation? current = null;
         _executor.ExecuteAsync(Arg.Do<AgentExecuteOperationRequest>(requests.Add), Arg.Any<CancellationToken>())
@@ -59,7 +61,7 @@ public partial class AiBlockAnswerServiceTests
                 Substitute.For<IPendingAgentOperationStore>(), _dates, clarifications: _clarifications, registry: PickListKinds);
 
             var result = await service.PrepareAsync(Request(block.Id, ["3", "1"]) with
-            { ClientContext = new(SupportsParts: true, ConversationId: Guid.NewGuid()) }, default);
+            { ClientContext = clientContext, PendingOperationConversation = conversation }, default);
 
             result.IsSuccess.Should().BeTrue(result.Error);
             responses.Add(result.Value.Response!.PendingOperations.Should().ContainSingle().Subject);
@@ -70,7 +72,8 @@ public partial class AiBlockAnswerServiceTests
         requests[1].OperationId.Should().Be("bulk_" + action).And.Be(requests[0].OperationId);
         requests[1].Arguments.GetRawText().Should().Be(requests[0].Arguments.GetRawText());
         requests[1].PreviewOnly.Should().BeTrue();
-        requests[1].ClientContext.Should().Be(requests[0].ClientContext, "the call stays as it is until #2155 passes the context");
+        requests.Should().OnlyContain(call => call.ClientContext == clientContext, "both paths pass the client context of the request");
+        requests[1].PendingOperationConversation.Should().Be(conversation).And.Be(requests[0].PendingOperationConversation);
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
     }
 
