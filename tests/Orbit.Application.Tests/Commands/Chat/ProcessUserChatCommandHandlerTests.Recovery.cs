@@ -1,3 +1,4 @@
+using Orbit.Application.Chat.References;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -191,7 +192,7 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task RecoveryBoundary_FailedBatchCanContainAnAlreadySavedMutation()
+    public async Task RecoveryBoundary_FailedBatchFailsInsideTheExecutorTransaction()
     {
         var notification = Notification.Create(UserId, "First", "Body");
         var secondId = Guid.NewGuid();
@@ -214,10 +215,10 @@ public partial class ProcessUserChatCommandHandlerTests
         }), UserId, default);
 
         result.Success.Should().BeFalse();
-        notification.IsDeleted.Should().BeTrue();
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         await _mediator.Received(2).Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>());
-        tool.Should().NotBeAssignableTo<ITransactionalAiTool>();
+        AiToolAtomicity.Supports(tool, JsonSerializer.SerializeToElement(new { action = "delete_selected" })).Should().BeTrue(
+            "the executor runs the batch in one transaction and rolls the first deletion back on this failed result");
     }
 
     [Fact]
@@ -253,6 +254,8 @@ public partial class ProcessUserChatCommandHandlerTests
     private async Task AssertUnboundRecoveryRejectedAsync(IAiTool tool, string originalJson, string replacementJson)
     {
         SetupUserAndPayGate();
+        OwnRecords(_notificationRepo, notification => new ReferenceRecord(Guid.Parse(RecoveryNotificationId), notification.Title),
+            Notification.Create(UserId, "First", "Body"));
         var original = ParseArguments(originalJson);
         var replacement = ParseArguments(replacementJson);
         var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
