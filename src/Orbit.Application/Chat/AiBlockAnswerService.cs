@@ -345,7 +345,7 @@ public sealed class AiBlockAnswerService(
     private async Task<PendingAgentOperation?> CompilePickListAsync(ProcessUserChatCommand request, ProposedChange change,
         int chosen, AiToolRegistry registry, CancellationToken token)
     {
-        var compiled = await new ChangeListCompiler(registry).CompileAsync(request.UserId, [change],
+        var compiled = await new ChangeListCompiler(registry).CompileAsync(request.UserId, [change], new HashSet<Guid>(),
             async (calls, ct) =>
             {
                 var results = new List<ChangeResult>(calls.Count);

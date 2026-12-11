@@ -117,6 +117,7 @@ public enum ActionStatus { Success, Failed, Suggestion, NeedsClarification }
 /// <summary>
 /// Groups AI-related dependencies to reduce constructor parameter count (S107).
 /// </summary>
+/// <param name="ChangeShape">The declaration shape of the typed change list on the <c>ai_change_plan</c> path.</param>
 public record ChatAiDependencies(
     IAiIntentService IntentService,
     AiToolRegistry ToolRegistry,

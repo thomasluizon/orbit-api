@@ -136,7 +136,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("pt-BR")]
     public async Task ChangePlan_Run4AnswerTurnKeepsTheCorrectionAndReachesOnePreviewWithBothActions(string language)
     {
-        var run = await RunDeniedAnswerTurnAsync(language, children => [Calls(CorrectedRename(children)), Text(language)],
+        var run = await RunDeniedAnswerTurnAsync(language, children => [Calls(CorrectedRename(children), Run4Delete(children)), Text(language)],
             arrange: _ => EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
@@ -292,8 +292,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var stranger = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, Guid.NewGuid(), "Private stranger habit", null, null, DueDate: Today)).Value;
         SetupSelectionHabits([parent, .. children, stranger]);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var handler = CreateHandler(query, RealAskTool(), new DeleteHabitTool(_mediator, _habitRepo));
-        var held = HoldSelectionReplayWrites(query, new DeleteHabitTool(_mediator, _habitRepo));
+        var handler = CreateHandler(query, RealAskTool(), new BulkDeleteHabitsTool(_mediator, _habitRepo));
+        var held = HoldSelectionReplayWrites(query, new BulkDeleteHabitsTool(_mediator, _habitRepo));
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         var question = language == "en" ? "Which Water - 710ml do you mean?" : "Qual Water - 710ml você quer?";
@@ -317,10 +317,10 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangePlan_DeleteBesideAnAboutAskIsPreparedOnlyOutsideTheHierarchyOfEachRecord(bool targetsTheParent)
     {
         var run = await RunAboutAskAsync(3, "en", ["choice"], (children, _) => children[..2], children =>
-            [new("delete_habit", "delete", JsonSerializer.SerializeToElement(new { habit_id = targetsTheParent ? children[0].ParentHabitId : children[2].Id }))]);
+            [new("bulk_delete_habits", "delete", JsonSerializer.SerializeToElement(new { habit_ids = new[] { targetsTheParent ? children[0].ParentHabitId : children[2].Id } }))]);
 
         run.Issued.Should().ContainSingle();
-        run.Held.Select(request => request.OperationId).Should().Equal(targetsTheParent ? [] : ["delete_habit"]);
+        run.Held.Select(request => request.OperationId).Should().Equal(targetsTheParent ? [] : ["bulk_delete_habits"]);
     }
 
     [Theory]
