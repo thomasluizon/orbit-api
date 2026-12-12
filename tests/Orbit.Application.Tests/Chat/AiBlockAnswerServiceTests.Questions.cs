@@ -46,6 +46,38 @@ public partial class AiBlockAnswerServiceTests
         await _executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
     }
 
+    [Fact]
+    public async Task QuestionAnswer_StoresReadableLinesForTheHistoryAndKeepsTheStructuredMessageForTheModel()
+    {
+        var block = Questions();
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = QuestionAnswer(block.Id) }, default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Message.Should().StartWith("{\"form\":\"question\"");
+        result.Value.DisplayMessage.Should().Be("When?\nMorning\n\nEnergy?\n3\n\nDuration?\n0.3 hours\n\nReady?\nNo");
+        result.Value.DisplayMessage.Should().NotContain("{");
+    }
+
+    [Theory]
+    [InlineData("en", "Yes")]
+    [InlineData("pt-BR", "Sim")]
+    public async Task QuestionAnswer_WritesTheYesNoAnswerInTheLanguageOfThePerson(string locale, string expected)
+    {
+        var block = Questions();
+        var answer = QuestionAnswer(block.Id) with { Answers = [new("choice", ["a"]), new("scale", Number: 3), new("slider", Number: 0.3m), new("yes", Boolean: true)] };
+        var request = Request(block.Id, []) with { BlockAnswer = answer, ClientContext = new(Locale: locale) };
+        var result = await Service.PrepareAsync(request, default);
+        result.Value.DisplayMessage.Should().EndWith("Ready?\n" + expected);
+    }
+
+    [Fact]
+    public async Task QuestionAnswer_ShowsTheTextAnswerOfAYesNoQuestion()
+    {
+        var block = Questions();
+        var answer = QuestionAnswer(block.Id) with { Answers = [new("choice", ["a"]), new("scale", Number: 3), new("slider", Number: 0.3m), new("yes", FreeText: "Maybe")] };
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, default);
+        result.Value.DisplayMessage.Should().EndWith("Ready?\nMaybe");
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("duplicate")]

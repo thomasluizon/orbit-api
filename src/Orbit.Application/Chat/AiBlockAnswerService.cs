@@ -18,7 +18,8 @@ public sealed record PreparedAiBlockAnswer(
     string Message, ChatResponse? Response = null, CrisisLocales Crisis = CrisisLocales.None,
     DateTime? AnsweredAtUtc = null, DateOnly? ReservedAllowanceDate = null, bool IsReplay = false,
     bool MessageAllowanceConsumed = false, ModerationResult? ModeratedInput = null, string? SafetyText = null,
-    AiChoiceSelection? ChoiceSelection = null, HabitSetupAnswerContext? HabitDraft = null);
+    AiChoiceSelection? ChoiceSelection = null, HabitSetupAnswerContext? HabitDraft = null,
+    string? DisplayMessage = null);
 
 public sealed class AiBlockAnswerService(
     IIssuedAiBlockStore store,
@@ -259,7 +260,10 @@ public sealed class AiBlockAnswerService(
             return Result.Success(new PreparedAiBlockAnswer(message, response, crisis,
                 answeredAtUtc, reservedAllowanceDate, MessageAllowanceConsumed: messageAllowanceConsumed, SafetyText: safetyText,
                 ChoiceSelection: definition.DraftClarification is null
-                    ? AiChoiceSelection.FromValidatedAnswer(definition, answer) : null, HabitDraft: input.DraftContext));
+                    ? AiChoiceSelection.FromValidatedAnswer(definition, answer) : null, HabitDraft: input.DraftContext,
+                DisplayMessage: definition.Form == AiBlockKinds.Question
+                    ? AiQuestionAnswerText.Render(definition.Questions!, answer.Answers!, ChatLocale.Resolve(request.ClientContext, user?.Language))
+                    : null));
         }, ct);
     }
 
