@@ -1,9 +1,15 @@
 using System.Globalization;
+using System.Text.Json;
 using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services.Prompts;
 using Orbit.Infrastructure.Services.Prompts.Sections.Dynamic;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Services;
 
@@ -156,6 +162,78 @@ public class ActiveHabitsSectionTests
 
         result.Should().Contain("Fitness");
         result.Should().Contain("Push-ups");
+    }
+
+    [Fact]
+    public void Build_RepeatedChildren_NumberEachPlaceInTheAppListOrder()
+    {
+        var parent = CreateHabit("Water");
+        var unplaced = CreateHabit("Water - 710ml", parentId: parent.Id);
+        var placed = CreateHabit("Water - 710ml", parentId: parent.Id);
+        placed.SetPosition(0);
+        var context = CreateContext(habits: [parent, unplaced, placed]);
+
+        var lines = _sut.Build(context).Split('\n');
+
+        lines.Should().Contain(line => line.Contains(placed.Id.ToString()) && line.Contains("(1 of 2)"));
+        lines.Should().Contain(line => line.Contains(unplaced.Id.ToString()) && line.Contains("(2 of 2)"));
+        lines.Should().Contain(line => line.Contains("the last two are N-1 of N and N of N"));
+    }
+
+    [Fact]
+    public async Task QueryHabits_RepeatedChildren_GetTheSamePlaceAsTheIndex()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var user = User.Create("Reader", "same-place@example.test").Value;
+        Habit Water(string title, Guid? parentId) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            user.Id, title, FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: parentId)).Value;
+        var parent = Water("Water", null);
+        var unplaced = Water("Water - 710ml", parent.Id);
+        var placed = Water("Water - 710ml", parent.Id);
+        placed.SetPosition(0);
+        factory.Context.Users.Add(user);
+        factory.Context.Habits.AddRange(parent, unplaced, placed);
+        await factory.Context.SaveChangesAsync();
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
+        var tool = new QueryHabitsTool(new GenericRepository<Habit>(factory.Context), new GenericRepository<User>(factory.Context),
+            dates, new HabitScheduleLogReader(factory.Context));
+
+        var read = (await tool.ExecuteAsync(JsonDocument.Parse("{}").RootElement, user.Id, default)).EntityName!.Split('\n');
+        var index = _sut.Build(CreateContext(habits: [parent, unplaced, placed])).Split('\n');
+
+        foreach (var (habit, place) in new[] { (placed, "(1 of 2)"), (unplaced, "(2 of 2)") })
+        {
+            index.Should().Contain(line => line.Contains(habit.Id.ToString()) && line.Contains(place));
+            read.Should().Contain(line => line.Contains(habit.Id.ToString()) && line.Contains(place));
+        }
+    }
+
+    [Fact]
+    public async Task QueryHabits_SearchPage_NumbersRepeatedChildrenInTheAppListOrder()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var user = User.Create("Reader", "search-place@example.test").Value;
+        Habit Water(string title, Guid? parentId) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            user.Id, title, FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: parentId)).Value;
+        var first = Water("Water first", null);
+        var second = Water("Water second", null);
+        first.SetPosition(0);
+        second.SetPosition(1);
+        var underSecond = Water("Water - 710ml", second.Id);
+        var underFirst = Water("Water - 710ml", first.Id);
+        factory.Context.Users.Add(user);
+        factory.Context.Habits.AddRange(first, second, underSecond, underFirst);
+        await factory.Context.SaveChangesAsync();
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
+        var tool = new QueryHabitsTool(new GenericRepository<Habit>(factory.Context), new GenericRepository<User>(factory.Context),
+            dates, new HabitScheduleLogReader(factory.Context));
+
+        var read = (await tool.ExecuteAsync(JsonDocument.Parse("{\"search\":\"Water\"}").RootElement, user.Id, default)).EntityName!.Split('\n');
+
+        read.Should().Contain(line => line.Contains(underFirst.Id.ToString()) && line.Contains("(1 of 2)"));
+        read.Should().Contain(line => line.Contains(underSecond.Id.ToString()) && line.Contains("(2 of 2)"));
     }
 
     [Fact]

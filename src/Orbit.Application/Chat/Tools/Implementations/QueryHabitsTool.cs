@@ -110,8 +110,7 @@ public class QueryHabitsTool(
         var returnedIds = allHabits.Select(habit => habit.Id).ToHashSet();
         var children = allHabits.ToLookup(habit => habit.ParentHabitId);
         var rows = new List<HabitListCardItem>();
-        foreach (var root in allHabits.Where(h => h.ParentHabitId is null || !returnedIds.Contains(h.ParentHabitId.Value))
-            .OrderBy(h => h.Position).ThenBy(h => h.Id))
+        foreach (var root in HabitAppListOrder.Level(allHabits.Where(h => h.ParentHabitId is null || !returnedIds.Contains(h.ParentHabitId.Value))))
             AppendReadRows(root, 0, rows, children, query.Schedule, today, includeSubs, parentTitles);
         var (page, pageHabits) = await ReadPageAsync(args, userId, rows, filters.Search, today, includeMetrics, limit, ct);
         var output = pageHabits.Count == 0 && query.Schedule is null
@@ -186,7 +185,7 @@ public class QueryHabitsTool(
             habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
             schedule is null ? null : schedule.Facts.SkippedIds.Contains(habit.Id)));
         if (includeSubs)
-            foreach (var child in children[habit.Id].OrderBy(item => item.Position).ThenBy(item => item.Id))
+            foreach (var child in HabitAppListOrder.Level(children[habit.Id]))
                 AppendReadRows(child, depth + 1, rows, children, schedule, today, true, parentTitles);
     }
 
@@ -342,7 +341,7 @@ public class QueryHabitsTool(
             sb.AppendLine("No habits found matching the given filters.");
         sb.AppendLine();
 
-        var suffixes = SiblingTitleDisambiguator.ComputeSuffixes(results);
+        var suffixes = SiblingTitleDisambiguator.ComputeSuffixes(HabitAppListOrder.Order(results));
         foreach (var habit in results)
         {
             sb.AppendLine(BuildHabitLine(
