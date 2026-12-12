@@ -596,7 +596,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     {
         var tool = new GetCalendarOverviewTool(Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("""{"include_events":false}"""), Guid.NewGuid(), CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("""{"include_events":false,"include_suggestions":false,"include_calendars":false}"""), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
