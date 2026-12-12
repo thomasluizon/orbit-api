@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -96,7 +97,8 @@ public sealed class ProactiveEngineServiceTests
     [InlineData("pt-BR", true)]
     public async Task Current_RefreshesLeafCountAfterEachLogWithoutAnotherPush(string language, bool nested)
     {
-        using var h = new Harness(19);
+        var logger = new CapturingLogger();
+        using var h = new Harness(19, logger: logger);
         h.User.SetLanguage(language);
         var leaves = nested ? h.SeedNestedRoutine() : Enumerable.Range(1, 3).Select(i =>
             Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, $"Habit {i}",
@@ -131,6 +133,7 @@ public sealed class ProactiveEngineServiceTests
                 var stored = await h.Db.ProactiveItems.AsNoTracking().SingleAsync();
                 stored.FactsJson.Should().Be(JsonSerializer.Serialize(initial.Facts));
                 h.Db.ChangeTracker.HasChanges().Should().BeFalse();
+                logger.Entries.Should().Contain((LogLevel.Debug, "Proactive item EveningCheckin no longer matches its facts; showing the grounded template"));
             }
             await h.Run();
         }
@@ -1116,6 +1119,15 @@ public sealed class ProactiveEngineServiceTests
         public override DateTimeOffset GetUtcNow() => new(Now);
     }
 
+    private sealed class CapturingLogger : ILogger<ProactiveEngineService>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
+    }
+
     internal sealed class Harness : IDisposable
     {
         private readonly SqliteOrbitDbContextFactory _factory;
@@ -1130,7 +1142,8 @@ public sealed class ProactiveEngineServiceTests
         public ProactiveEngineService Engine { get; }
         public FeatureFlagService Flags { get; }
 
-        public Harness(int hour, CountingDbCommandInterceptor? interceptor = null, bool lifetime = true)
+        public Harness(int hour, CountingDbCommandInterceptor? interceptor = null, bool lifetime = true,
+            ILogger<ProactiveEngineService>? logger = null)
         {
             _factory = interceptor is null ? new() : new(interceptor);
             Clock = new(Today.ToDateTime(new TimeOnly(hour, 0), DateTimeKind.Utc));
@@ -1147,7 +1160,7 @@ public sealed class ProactiveEngineServiceTests
                 new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), Clock, Substitute.For<IUnitOfWork>());
             Flags = new(Db, _flagCache, Substitute.For<Microsoft.Extensions.Hosting.IHostEnvironment>(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             Engine = new(Db, Clock, Messages, ExecutingJobs(Push), Calendar, tokens, Analytics, dates, Flags,
-                NullLogger<ProactiveEngineService>.Instance);
+                logger ?? NullLogger<ProactiveEngineService>.Instance);
         }
 
         public void AtHour(int hour) => Clock.Now = Today.ToDateTime(new TimeOnly(hour, 0), DateTimeKind.Utc);
