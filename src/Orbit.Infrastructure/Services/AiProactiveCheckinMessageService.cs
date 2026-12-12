@@ -74,7 +74,7 @@ public sealed partial class AiProactiveCheckinMessageService(
     {
         var context = new
         {
-            HabitTitles = facts.Trigger == ProactiveTrigger.WeeklyReview ? [] : facts.HabitTitles,
+            facts.HabitTitles,
             facts.HabitCount,
             facts.CurrentStreak,
             facts.HasEstablishedStreak,
@@ -86,7 +86,9 @@ public sealed partial class AiProactiveCheckinMessageService(
             facts.PeriodTo,
             facts.TotalCompletions,
             facts.TotalScheduled,
-            facts.BadHabitSlips
+            facts.BadHabitSlips,
+            facts.PreviousCompletions,
+            facts.WeekHabits
         };
         return $"""
             {LanguageInstruction(language)}
@@ -95,7 +97,7 @@ public sealed partial class AiProactiveCheckinMessageService(
             Rules:
             - In text, refer to each habit with a placeholder and a phrase from the system prompt, never with its stored title; indexes refer to the supplied HabitTitles order. Do not name anything else
             - The 140-character limit applies AFTER the server substitutes the literal titles
-            - Name the supplied open habits, at most three, then the count of the rest; if space is tight, name fewer and count the rest. Never invent a title when none is supplied
+            - Name the supplied open habits (in the weekly review, the supplied highlights), at most three, then the count of the rest; if space is tight, name fewer and count the rest. Never invent a title when none is supplied
             - Use real progress only when supplied; an open count does not reveal how many habits were completed or the day's total. An app-wide streak is not a habit streak
             - Match the broad time window, never an exact instant. A pending habit today is not a miss
             - Only suggest starting again when yesterday's scheduled habits were left undone and the person was active recently; the context permits it only then
@@ -115,7 +117,7 @@ public sealed partial class AiProactiveCheckinMessageService(
         ProactiveTrigger.EveningCheckin => "Evening; help choose what fits from the open habits, recognizing completed progress only if supplied.",
         ProactiveTrigger.BusyCalendarDay => "Morning with a busy calendar; choose a gap before fitting a habit into it, without inventing free time.",
         ProactiveTrigger.GoalBehind => "A goal is behind or at risk; name it and offer to make its next step manageable, without inventing a deadline or progress.",
-        ProactiveTrigger.WeeklyReview => "Review of last week's recorded progress; choose what to keep or adjust, without claiming a habit pattern from totals.",
+        ProactiveTrigger.WeeklyReview => "Review of last week's recorded progress; WeekHabits[i] gives Done of Scheduled days for HabitTitles[i] and PreviousDone days the week before; TotalCompletions of TotalScheduled are planned completions across all habits and PreviousCompletions the same count the week before. Use only those numbers and the days of PeriodFrom to PeriodTo, never a habit not supplied, and choose what to keep or adjust.",
         ProactiveTrigger.MorningPlan => "Morning; help choose a starting point from the supplied scheduled habits, without implying they are all still open.",
         _ => throw new ArgumentOutOfRangeException(nameof(facts))
     };
@@ -185,8 +187,11 @@ public sealed partial class AiProactiveCheckinMessageService(
     private static bool HasGroundedNumbers(string prose, IReadOnlyCollection<HabitPhrase> phrases, ProactiveFacts facts,
         int namedHabitCount)
     {
+        var weekHabits = facts.WeekHabits ?? [];
         var numbers = new[] { facts.HabitCount, facts.CurrentStreak, facts.TimedEventCount,
-            facts.TimedMinutes, facts.TotalCompletions, facts.TotalScheduled, facts.BadHabitSlips }
+            facts.TimedMinutes, facts.TotalCompletions, facts.TotalScheduled, facts.BadHabitSlips, facts.PreviousCompletions }
+            .Concat(weekHabits.SelectMany(h => new int?[] { h.Done, h.Scheduled, h.PreviousDone }))
+            .Concat(PeriodDays(facts).Select(day => (int?)day))
             .Where(n => n.HasValue).Select(n => n!.Value.ToString(CultureInfo.InvariantCulture)).ToHashSet();
         if (namedHabitCount > 0)
             numbers.Add(Math.Max(0, (facts.HabitCount ?? facts.HabitTitles.Count)
@@ -195,6 +200,10 @@ public sealed partial class AiProactiveCheckinMessageService(
             && phrases.All(p => Numbers().Matches(p.Phrase).Select(n => DecimalPoint(n.Value)).All(n =>
                 numbers.Contains(n) || Numbers().Matches(p.Title).Any(own => DecimalPoint(own.Value) == n)));
     }
+
+    private static IEnumerable<int> PeriodDays(ProactiveFacts facts) => facts is { PeriodFrom: { } from, PeriodTo: { } to }
+        && to >= from && to.DayNumber - from.DayNumber < ProactiveRules.WeekDays * 2
+        ? Enumerable.Range(0, to.DayNumber - from.DayNumber + 1).Select(offset => from.AddDays(offset).Day) : [];
 
     private static string DecimalPoint(string number) => number.Replace(',', '.');
 
