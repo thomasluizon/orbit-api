@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test *.test.mjs && terraform test -no-color"
+  },
+  "devDependencies": {
+    "graphql": "17.1.0"
   }
 }
