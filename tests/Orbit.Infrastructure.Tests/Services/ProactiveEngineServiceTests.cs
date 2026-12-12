@@ -486,6 +486,23 @@ public sealed class ProactiveEngineServiceTests
         await AssertStatusReadOnly(h, item!.Id, active);
     }
 
+    [Fact]
+    public async Task Today_TheMorningLineStaysWhileItNamesAnOpenHabitAndTheWeeklyLineTakesOverAfterIt()
+    {
+        using var h = new Harness(8);
+        h.SeedTrigger(ProactiveTrigger.WeeklyReview);
+        await h.Run();
+        (await h.Db.ProactiveItems.Select(i => i.Trigger).ToListAsync()).Should().Contain([ProactiveTrigger.WeeklyReview, ProactiveTrigger.MorningPlan]);
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.MorningPlan);
+
+        var habit = await h.Db.Habits.SingleAsync();
+        h.Db.HabitLogs.Add(habit.Log(Today).Value);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.WeeklyReview);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
