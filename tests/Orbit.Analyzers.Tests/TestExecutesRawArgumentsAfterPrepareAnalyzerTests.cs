@@ -30,6 +30,11 @@ public sealed class TestExecutesRawArgumentsAfterPrepareAnalyzerTests
         namespace Orbit.Domain.Interfaces
         {
             public sealed class AgentExecuteOperationRequest { }
+            public sealed class JsonRunner
+            {
+                public Task<object> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct) => null!;
+                public Task<object> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) => null!;
+            }
             public interface IAgentOperationExecutor { Task<object> ExecuteAsync(AgentExecuteOperationRequest request, CancellationToken ct = default); }
         }
         """;
@@ -116,6 +121,24 @@ public sealed class TestExecutesRawArgumentsAfterPrepareAnalyzerTests
             {
                 await tool.PrepareIntentAsync(args, Guid.Empty, default);
                 await executor.ExecuteAsync(request);
+            }
+        }
+        """, TestAssembly);
+
+    [Fact]
+    public Task Ignores_A_Same_Named_Method_Outside_The_Tool_Interfaces() => VerifyAnalyzerAsync("""
+        public sealed class NonToolTests
+        {
+            public async Task ExecuteOutsideIAiTool(CreateHabitTool tool, JsonRunner runner, JsonElement args)
+            {
+                await tool.PrepareIntentAsync(args, Guid.Empty, default);
+                await runner.ExecuteAsync(args, Guid.Empty, default);
+            }
+
+            public async Task PrepareOutsideIPreparedIntentTool(CreateHabitTool tool, JsonRunner runner, JsonElement args)
+            {
+                await runner.PrepareIntentAsync(args, Guid.Empty, default);
+                await tool.ExecuteAsync(args, Guid.Empty, default);
             }
         }
         """, TestAssembly);
