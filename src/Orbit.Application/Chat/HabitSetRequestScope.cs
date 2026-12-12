@@ -22,6 +22,21 @@ internal static partial class HabitSetRequestScope
     internal static bool NamesSeveralMembers(string message, string title) => SeveralMembers().IsMatch(ScopeText(message, title));
 
     /// <summary>
+    /// The message points at more than one record: the whole set, members by order, a count, or a plural of the title or of
+    /// "habit" next to it.
+    /// </summary>
+    internal static bool NamesSeveral(string message, string title) => NamesWholeSet(message, title)
+        || NamesMembersByOrder(message, title) || NamesSeveralMembers(message, title) || NamesPlural(message, title);
+
+    private static bool NamesPlural(string message, string title)
+    {
+        var words = Regex.Escape(HabitNameMatcher.Normalize(title));
+        return words.Length > 0 && Regex.IsMatch(HabitNameMatcher.Normalize(message),
+            $@"\b(?:{words}(?:s| habits| habitos)|(?:habits|habitos) {words})\b",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
     /// The message without its time phrases, filler phrases and title. Each removed phrase leaves a break, so the
     /// words on its two sides cannot join into a new set or order phrase.
     /// </summary>

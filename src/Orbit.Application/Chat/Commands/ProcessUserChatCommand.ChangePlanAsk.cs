@@ -35,6 +35,8 @@ public partial class ProcessUserChatCommandHandler
             return error;
         if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
             return TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated });
+        if (SettledAskRefusal(card.Definition!, call.Args, request, results) is { } settled)
+            return TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail });
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
             ? await IssueAskBlockAsync(call, card.Definition, request, results, user, ct)
             : TypedAskError(call, "ask_form_unsupported");
@@ -54,10 +56,9 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The refusal of a change that names one record of a set of records with one title when nothing asks which one. The person
-    /// answered no question about that set and the turn can ask one, so the model gets <c>ask_needed</c> once for each record set: it asks, or it sends the
-    /// change again when the message already tells the records apart. A change on two or more records of the set (a count, an
-    /// order or the whole set), or on a record that no other record shares a title with, is never refused.
+    /// The refusal of a change on records of a set with one title (<see cref="LeavesTheRecordsOpen"/>) when nothing asks which
+    /// one. The person answered no question about that set and the turn can ask one, so the model gets <c>ask_needed</c> once for
+    /// each record set: it asks, or it sends the change again when the message already tells the records apart.
     /// </summary>
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
         IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
@@ -71,7 +72,7 @@ public partial class ProcessUserChatCommandHandler
         {
             var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
-                .Where(group => group.Count > 1 && group.Count(habit => named.Contains(habit.Id)) == 1
+                .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
                     && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title)))
                 .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
             if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
@@ -85,9 +86,21 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
+    /// The change names one record of the set, or several although the message names their title with no word for more than one
+    /// record. A change that names no record of the set, or a record that shares its title with no other, leaves nothing open.
+    /// </summary>
+    private static bool LeavesTheRecordsOpen(IReadOnlyList<Habit> group, HashSet<Guid> named, string message) =>
+        group.Count(habit => named.Contains(habit.Id)) switch
+        {
+            0 => false,
+            1 => true,
+            _ => HabitNameMatcher.MentionsTitle(message, group[0].Title) && !HabitSetRequestScope.NamesSeveral(message, group[0].Title)
+        };
+
+    /// <summary>
     /// The questions of the last assistant message, or <c>null</c> when it asks none. A recorded conversation keeps the model
     /// context as JSON, wrapped under <c>data</c> when the recorder shortened it, so only its <c>assistant_text</c> and the
-    /// questions of its <c>ask</c> blocks count, never a tool payload or a habit title.
+    /// questions and option labels of its <c>ask</c> blocks count, never a tool payload.
     /// </summary>
     private static string? LastAssistantQuestion(IReadOnlyList<ChatHistoryMessage>? history)
     {
@@ -130,11 +143,21 @@ public partial class ProcessUserChatCommandHandler
                 continue;
             if (StringProperty(block, "question") is { Length: > 0 } question)
                 yield return question;
-            if (block.ValueKind == JsonValueKind.Object && block.TryGetProperty("questions", out var items) && items.ValueKind == JsonValueKind.Array)
-                foreach (var prompt in items.EnumerateArray().Select(item => StringProperty(item, "prompt")).OfType<string>())
+            foreach (var label in Items(block, "options").Select(option => StringProperty(option, "label")).OfType<string>())
+                yield return label;
+            foreach (var item in Items(block, "questions"))
+            {
+                if (StringProperty(item, "prompt") is { } prompt)
                     yield return prompt;
+                foreach (var label in Items(item, "options").Select(option => StringProperty(option, "label")).OfType<string>())
+                    yield return label;
+            }
         }
     }
+
+    private static IEnumerable<JsonElement> Items(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray() : Enumerable.Empty<JsonElement>();
 
     private static string? StringProperty(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -157,15 +180,52 @@ public partial class ProcessUserChatCommandHandler
     {
         if (results.AnsweredTargetIds.Count == 0)
             return null;
-        var targets = definition.Form switch
-        {
-            AiBlockKinds.Choice => definition.Options.SelectMany(AiChoiceSelection.TargetsOf),
-            _ => (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Id)
-        };
-        return targets.Any(target => Guid.TryParse(target, out var id) && results.AnsweredTargetIds.Contains(id))
+        return AskTargets(definition).Any(target => Guid.TryParse(target, out var id) && results.AnsweredTargetIds.Contains(id))
             ? "The person already answered this decision, and the answer covers these records. Do not ask it again, from another side or as a confirmation. Prepare the change for the chosen record with the matching write tool."
             : null;
     }
+
+    private static IEnumerable<string> AskTargets(AiBlockDefinition definition) => definition.Form switch
+    {
+        AiBlockKinds.Choice => definition.Options.SelectMany(AiChoiceSelection.TargetsOf),
+        _ => (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Id)
+    };
+
+    /// <summary>
+    /// The refusal, once for each turn, of a question that the turn already answers. A yes or no question asks for the approval
+    /// that the preview asks for. A question about records after the person answered the last question by the order of those
+    /// records asks that decision again. The same question sent again is issued. Both replies are recorded in
+    /// https://github.com/thomasluizon/orbit-tickets/issues/2668
+    /// </summary>
+    private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (results.SettledAskRefused)
+            return null;
+        (string, string)? refusal = null;
+        if (AsksYesOrNo(definition) && JsonArgumentParser.GetOptionalString(args, "draft_call_id") is null)
+            refusal = ("preview_asks_approval",
+                "The preview already asks the person to approve. Prepare the change. Send this question again only when you cannot prepare it.");
+        else if (request.BlockAnswer is null && LastAssistantQuestion(request.History) is not null
+            && AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase) is var targets
+            && results.AllHabits.FirstOrDefault(habit => targets.Contains(habit.Id.ToString())) is { } record
+            && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
+            refusal = ("repeated_decision",
+                "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+        results.SettledAskRefused = refusal is not null;
+        return refusal;
+    }
+
+    private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
+    {
+        AiBlockKinds.Choice => IsYesAndNo(definition.Options.Select(option => option.Label)),
+        AiBlockKinds.Question => definition.Questions is [var only]
+            && (only.Type == "yesNo" || IsYesAndNo((only.Options ?? []).Select(option => option.Label))),
+        _ => false
+    };
+
+    private static bool IsYesAndNo(IEnumerable<string> labels) =>
+        labels.Select(HabitNameMatcher.Normalize).Order(StringComparer.Ordinal).ToArray() is ["no", "yes"] or ["nao", "sim"];
 
     private sealed record RecordsCardVerdict(AiBlockDefinition? Definition, ToolCallOutcome? Error);
 
