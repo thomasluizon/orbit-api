@@ -572,7 +572,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         var facts = await EvaluateUserAsync(batch, user, nowUtc, false, cancellationToken);
         var today = batch.LocalDates[user.Id];
         var current = batch.Items.Where(i => i.UserId == userId && i.LocalDate == today && !i.EndedAtUtc.HasValue)
-            .OrderBy(i => i.Trigger).ThenBy(i => i.CreatedAtUtc).FirstOrDefault();
+            .OrderBy(i => SlotRank(i.Trigger, facts)).ThenBy(i => i.Trigger).ThenBy(i => i.CreatedAtUtc).FirstOrDefault();
         if (current is not null)
         {
             current.Show(nowUtc);
@@ -580,9 +580,22 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
             if (current.EndedAtUtc.HasValue) return null;
             var fact = facts.Single(f => f.Trigger == current.Trigger && f.GoalId == current.GoalId);
             if (current.FactsJson != JsonSerializer.Serialize(fact))
+            {
+                FactsChanged(logger, current.Trigger);
                 return current.WithCurrentContent(fact, AiProactiveCheckinMessageService.Template(fact, user.Language ?? "en"));
+            }
         }
         return current;
+    }
+
+    internal static int SlotRank(ProactiveTrigger trigger, List<ProactiveFacts> facts) =>
+        trigger == ProactiveTrigger.WeeklyReview && MorningNamesOpenHabit(facts) ? (int)ProactiveTrigger.MorningPlan * 2 + 1 : (int)trigger * 2;
+
+    private static bool MorningNamesOpenHabit(List<ProactiveFacts> facts)
+    {
+        var open = facts.FirstOrDefault(f => f.Trigger == ProactiveTrigger.EveningCheckin);
+        return open is not null && facts.FirstOrDefault(f => f.Trigger == ProactiveTrigger.MorningPlan)
+            ?.HabitTitles.Intersect(open.HabitTitles, StringComparer.Ordinal).Any() == true;
     }
 
     public async Task<bool?> IsItemActiveAsync(Guid userId, Guid itemId, CancellationToken cancellationToken)
@@ -660,6 +673,8 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Proactive evaluation failed for user {UserId}")]
     private static partial void UserFailed(ILogger logger, Exception exception, Guid userId);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Proactive item {Trigger} no longer matches its facts; showing the grounded template")]
+    private static partial void FactsChanged(ILogger logger, ProactiveTrigger trigger);
     [LoggerMessage(Level = LogLevel.Debug, Message = "Calendar read skipped for proactive user {UserId}")]
     private static partial void CalendarSkipped(ILogger logger, Guid userId);
     [LoggerMessage(Level = LogLevel.Warning, Message = "Proactive analytics capture failed")]
