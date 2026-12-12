@@ -139,6 +139,7 @@ public class SentryLogLevelRuleTests
     [InlineData(HttpStatusCode.BadGateway)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.GatewayTimeout)]
+    [InlineData((HttpStatusCode)520)]
     public void AiProviderLog_WithTransientStatus_CreatesZeroSentryEvents(HttpStatusCode status)
     {
         using var capture = SentryCapture.Start();
