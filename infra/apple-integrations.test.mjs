@@ -43,7 +43,6 @@ const production = {
   Apns__TeamId: "BD7JH468F7",
   Apns__Topic: "org.useorbit.app",
   Apns__UseSandbox: "false",
-  Apns__SandboxFallback: "false",
 }
 
 const stagingOverrides = {
@@ -80,6 +79,7 @@ test("both API groups read the Apple signing keys from SSM", () => {
 test("production API values pin every Apple identifier", () => {
   const values = assignments(block("production_api_values = {"))
   for (const [key, expected] of Object.entries(production)) assert.equal(values[key], expected, `production ${key}`)
+  assert.equal(values.Apns__SandboxFallback, undefined, "the production group must not carry the staging only sandbox fallback")
 })
 
 test("staging API values pin the staging Apple identifiers over the production defaults", () => {

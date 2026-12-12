@@ -50,7 +50,6 @@ locals {
     Apns__TeamId                        = "BD7JH468F7"
     Apns__Topic                         = "org.useorbit.app"
     Apns__UseSandbox                    = "false"
-    Apns__SandboxFallback               = "false"
     AppStore__AppAppleId                = "6831372835"
     AppStore__BundleId                  = "org.useorbit.app"
     AppStore__IssuerId                  = "2a83c5e0-37ac-4e6b-b4ed-db0ed443d3dc"
