@@ -2,7 +2,10 @@ using System.Linq.Expressions;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using NSubstitute;
+using Orbit.Application.ApiKeys.Services;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Behaviors;
 using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Calendar.Queries;
@@ -26,6 +29,10 @@ internal sealed class ChatToolPipeline : IDisposable
     public List<Notification> Notifications { get; } = [];
     public List<PushSubscription> PushSubscriptions { get; } = [];
     public List<GoogleCalendarSyncSuggestion> Suggestions { get; } = [];
+    public List<ChecklistTemplate> ChecklistTemplates { get; } = [];
+    public IEmailService Email { get; } = Substitute.For<IEmailService>();
+    public List<ApiKey> ApiKeys { get; } = [];
+    public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
     public IMediator Mediator => provider.GetRequiredService<IMediator>();
@@ -48,8 +55,12 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(_ => new NotificationInboxAggregate(Notifications.Count(row => !row.IsRead), Notifications.Count, "r1"));
         UserDates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 5, 1));
 
+        var appConfig = Substitute.For<IAppConfigService>();
+        appConfig.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddMemoryCache();
         services.AddMediatR(configuration =>
         {
             configuration.RegisterServicesFromAssemblyContaining<GetProfileQuery>();
@@ -62,6 +73,8 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Repository(Notifications))
             .AddSingleton(Repository(PushSubscriptions))
             .AddSingleton(Repository(Suggestions))
+            .AddSingleton(Repository(ChecklistTemplates))
+            .AddSingleton(Email)
             .AddSingleton(Push)
             .AddSingleton(Calendar)
             .AddSingleton(tokens)
@@ -71,12 +84,17 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<GetCalendarEventsRepositories>()
             .AddSingleton<CalendarAutoSyncDependencies>()
             .AddSingleton(Repository(new List<Habit>()))
-            .AddSingleton(Repository(new List<ApiKey>()))
+            .AddSingleton(Repository(ApiKeys))
+            .AddSingleton(Repository(Referrals))
+            .AddSingleton(Options.Create(new FrontendSettings { BaseUrl = "https://useorbit.org" }))
+            .AddSingleton(Substitute.For<IEmailChallengeStore>())
+            .AddSingleton<EmailChallengeService>()
+            .AddSingleton<ApiKeyManagementAuthorization>()
             .AddSingleton(Repository(new List<StreakFreeze>()))
             .AddSingleton(UnitOfWork)
             .AddSingleton(UserDates)
             .AddSingleton(Substitute.For<IFeatureFlagService>())
-            .AddSingleton(Substitute.For<IAppConfigService>())
+            .AddSingleton(appConfig)
             .AddSingleton(Substitute.For<IHabitLogReader>())
             .AddSingleton(Substitute.For<IUserStreakService>())
             .AddSingleton(Substitute.For<IIdempotencyContext>())

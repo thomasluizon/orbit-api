@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
+using FluentValidation;
 using MediatR;
 using NSubstitute;
 using Orbit.Application.ApiKeys.Commands;
@@ -26,14 +27,24 @@ using Orbit.Domain.Common;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class ChecklistPlatformToolTests
+public sealed class ChecklistPlatformToolTests : IDisposable
 {
-    private static readonly Guid UserId = Guid.NewGuid();
+    private readonly ChatToolPipeline app = new();
+    private Guid UserId => app.User.Id;
+
+    public void Dispose() => app.Dispose();
+
+    private ChecklistTemplate Seed(string name, params string[] items)
+    {
+        var template = ChecklistTemplate.Create(UserId, name, items).Value;
+        app.ChecklistTemplates.Add(template);
+        return template;
+    }
 
     [Fact]
     public void ToolMetadata_ExposesNamesAndSchemas()
     {
-        var mediator = Substitute.For<IMediator>();
+        var mediator = app.Mediator;
         var checklistTemplatesTool = new GetChecklistTemplatesTool(mediator);
         var createChecklistTemplateTool = new CreateChecklistTemplateTool(mediator);
         var deleteChecklistTemplateTool = new DeleteChecklistTemplateTool(mediator);
@@ -92,14 +103,16 @@ public class ChecklistPlatformToolTests
     [InlineData("{\"template_id\":null}")]
     public async Task GetChecklistTemplatesTool_ReturnsSuccess(string args)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetChecklistTemplatesQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<ChecklistTemplateResponse>>([]));
-        var tool = new GetChecklistTemplatesTool(mediator);
+        var template = Seed("Morning", "Water", "Read");
+        Seed("Evening", "Sleep");
+        var tool = new GetChecklistTemplatesTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse(args), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        result.Payload.Should().BeAssignableTo<IReadOnlyList<ChecklistTemplateResponse>>().Which
+            .Should().HaveCount(2).And.ContainSingle(row => row.Id == template.Id && row.Name == "Morning"
+                && row.Items.SequenceEqual(new[] { "Water", "Read" }));
     }
 
     [Theory]
@@ -109,73 +122,71 @@ public class ChecklistPlatformToolTests
     [InlineData("[]")]
     public async Task GetChecklistTemplatesTool_RejectsInvalidLookupWithoutReading(string value)
     {
-        var mediator = Substitute.For<IMediator>();
-        var result = await new GetChecklistTemplatesTool(mediator).ExecuteAsync(
+        Seed("Morning", "Water");
+        var result = await new GetChecklistTemplatesTool(app.Mediator).ExecuteAsync(
             Parse("{\"template_id\":" + value + "}"), UserId, default);
 
         result.Success.Should().BeFalse();
-        await mediator.DidNotReceive().Send(Arg.Any<GetChecklistTemplatesQuery>(), Arg.Any<CancellationToken>());
+        result.Error.Should().Be("template_id must be a valid non-empty GUID.");
+        result.Payload.Should().BeNull();
     }
 
     [Fact]
-    public async Task GetChecklistTemplatesTool_ReturnsFailure()
+    public async Task GetChecklistTemplatesTool_RejectsAnEmptyUserThroughValidation()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetChecklistTemplatesQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<IReadOnlyList<ChecklistTemplateResponse>>("templates_failed"));
-        var tool = new GetChecklistTemplatesTool(mediator);
+        var tool = new GetChecklistTemplatesTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var act = () => tool.ExecuteAsync(Parse("{}"), Guid.Empty, CancellationToken.None);
 
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be("templates_failed");
+        await act.Should().ThrowAsync<ValidationException>();
     }
 
     [Fact]
     public async Task CreateChecklistTemplateTool_RequiresNameAndItems()
     {
-        var tool = new CreateChecklistTemplateTool(Substitute.For<IMediator>());
+        var tool = new CreateChecklistTemplateTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"name":"Morning"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("name and at least one item are required.");
+        app.ChecklistTemplates.Should().BeEmpty();
     }
 
     [Fact]
     public async Task CreateChecklistTemplateTool_ReturnsCreatedTemplate()
     {
-        var templateId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateChecklistTemplateCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(templateId));
-        var tool = new CreateChecklistTemplateTool(mediator);
+        var tool = new CreateChecklistTemplateTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"name":"Morning","items":["Water","Read"]}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(templateId.ToString());
+        var saved = app.ChecklistTemplates.Should().ContainSingle().Subject;
+        saved.UserId.Should().Be(UserId);
+        saved.Name.Should().Be("Morning");
+        saved.Items.Should().Equal("Water", "Read");
+        result.EntityId.Should().Be(saved.Id.ToString());
         result.EntityName.Should().Be("Morning");
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task CreateChecklistTemplateTool_PropagatesFailure()
+    public async Task CreateChecklistTemplateTool_RejectsAnOverlongNameThroughValidation()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateChecklistTemplateCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<Guid>("create_failed"));
-        var tool = new CreateChecklistTemplateTool(mediator);
+        var tool = new CreateChecklistTemplateTool(app.Mediator);
+        var args = Parse(JsonSerializer.Serialize(new { name = new string('n', 101), items = new[] { "Water" } }));
 
-        var result = await tool.ExecuteAsync(Parse("""{"name":"Morning","items":["Water"]}"""), UserId, CancellationToken.None);
+        var act = () => tool.ExecuteAsync(args, UserId, CancellationToken.None);
 
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be("create_failed");
+        await act.Should().ThrowAsync<ValidationException>();
+        app.ChecklistTemplates.Should().BeEmpty();
+        await app.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task DeleteChecklistTemplateTool_RejectsInvalidGuid()
     {
-        var tool = new DeleteChecklistTemplateTool(Substitute.For<IMediator>());
+        var tool = new DeleteChecklistTemplateTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"template_id":"bad"}"""), UserId, CancellationToken.None);
 
@@ -186,31 +197,28 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task DeleteChecklistTemplateTool_ReturnsFailure()
     {
-        var templateId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DeleteChecklistTemplateCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("delete_failed"));
-        var tool = new DeleteChecklistTemplateTool(mediator);
+        var kept = Seed("Morning", "Water");
+        var tool = new DeleteChecklistTemplateTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse($$"""{"template_id":"{{templateId}}"}"""), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse($$"""{"template_id":"{{Guid.NewGuid()}}"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("delete_failed");
+        result.Error.Should().Be(ErrorMessages.TemplateNotFound.Message);
+        kept.IsDeleted.Should().BeFalse();
     }
 
     [Fact]
     public async Task DeleteChecklistTemplateTool_ReturnsSuccess()
     {
-        var templateId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DeleteChecklistTemplateCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new DeleteChecklistTemplateTool(mediator);
+        var template = Seed("Morning", "Water");
+        var tool = new DeleteChecklistTemplateTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse($$"""{"template_id":"{{templateId}}"}"""), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse($$"""{"template_id":"{{template.Id}}"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(templateId.ToString());
+        template.IsDeleted.Should().BeTrue();
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        result.EntityId.Should().Be(template.Id.ToString());
         result.EntityName.Should().Be("Deleted checklist template");
     }
 
@@ -402,31 +410,29 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task GetReferralOverviewTool_ReturnsFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetReferralDashboardQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<ReferralDashboardResponse>("referrals_failed"));
-        var tool = new GetReferralOverviewTool(mediator);
+        var tool = new GetReferralOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("referrals_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Fact]
     public async Task GetReferralOverviewTool_ReturnsSuccess()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetReferralDashboardQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ReferralDashboardResponse(
-                "ORBIT",
-                "https://useorbit.org/r/ORBIT",
-                new ReferralStatsResponse("ORBIT", "https://useorbit.org/r/ORBIT", 1, 2, 5, "discount", 20))));
-        var tool = new GetReferralOverviewTool(mediator);
+        app.User.SetReferralCode("ORBIT");
+        app.Referrals.Add(Referral.Create(UserId, Guid.NewGuid()));
+        var tool = new GetReferralOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        var dashboard = result.Payload.Should().BeOfType<ReferralDashboardResponse>().Subject;
+        dashboard.Code.Should().Be("ORBIT");
+        dashboard.Link.Should().Be("https://useorbit.org/r/ORBIT");
+        dashboard.Stats.PendingReferrals.Should().Be(1);
+        dashboard.Stats.SuccessfulReferrals.Should().Be(0);
     }
 
     [Fact]
@@ -630,34 +636,32 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task GetApiKeysTool_ReturnsSuccess()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetApiKeysQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<ApiKeyResponse>>([]));
-        var tool = new GetApiKeysTool(mediator);
+        var key = ApiKey.Create(UserId, "Claude", ["read_habits"], true).Value.Entity;
+        app.ApiKeys.Add(key);
+        var tool = new GetApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        result.Payload.Should().BeAssignableTo<IReadOnlyList<ApiKeyResponse>>().Which.Should().ContainSingle()
+            .Which.Should().Match<ApiKeyResponse>(row => row.Id == key.Id && row.Name == "Claude" && row.IsReadOnly);
     }
 
     [Fact]
     public async Task GetApiKeysTool_ReturnsFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetApiKeysQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<IReadOnlyList<ApiKeyResponse>>("keys_failed"));
-        var tool = new GetApiKeysTool(mediator);
+        var tool = new GetApiKeysTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("keys_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Fact]
     public async Task ManageApiKeysTool_RequiresAction()
     {
-        var tool = new ManageApiKeysTool(Substitute.For<IMediator>());
+        var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
@@ -668,7 +672,7 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task ManageApiKeysTool_RequiresNameForCreate()
     {
-        var tool = new ManageApiKeysTool(Substitute.For<IMediator>());
+        var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"create"}"""), UserId, CancellationToken.None);
 
@@ -679,7 +683,7 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task ManageApiKeysTool_RejectsInvalidExpiration()
     {
-        var tool = new ManageApiKeysTool(Substitute.For<IMediator>());
+        var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"action":"create","name":"Claude","expires_at_utc":"not-a-date"}"""),
@@ -693,49 +697,49 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task ManageApiKeysTool_CreatesKey()
     {
-        var keyId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateApiKeyCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CreateApiKeyResponse(
-                keyId,
-                "Claude",
-                "secret",
-                "orb_",
-                ["read_habits"],
-                true,
-                new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
-                new DateTime(2026, 4, 14, 0, 0, 0, DateTimeKind.Utc))));
-        var tool = new ManageApiKeysTool(mediator);
+        var expiresAt = DateTime.UtcNow.AddDays(30);
+        var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
-            Parse("""{"action":"create","name":"Claude","scopes":["read_habits"],"is_read_only":true,"expires_at_utc":"2026-05-01T00:00:00Z"}"""),
+            Parse(JsonSerializer.Serialize(new
+            {
+                action = "create",
+                name = "Claude",
+                scopes = new[] { "read_habits" },
+                is_read_only = true,
+                expires_at_utc = expiresAt
+            })),
             UserId,
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(keyId.ToString());
+        var saved = app.ApiKeys.Should().ContainSingle().Subject;
+        saved.UserId.Should().Be(UserId);
+        saved.Name.Should().Be("Claude");
+        saved.IsReadOnly.Should().BeTrue();
+        saved.Scopes.Should().Equal("read_habits");
+        saved.ExpiresAtUtc.Should().BeCloseTo(expiresAt, TimeSpan.FromSeconds(1));
+        result.EntityId.Should().Be(saved.Id.ToString());
         result.EntityName.Should().Be("Claude");
-        await mediator.Received(1).Send(Arg.Is<CreateApiKeyCommand>(c => c.UserId == UserId && c.IsReadOnly && c.Scopes != null && c.Scopes.SequenceEqual(new[] { "read_habits" })), Arg.Any<CancellationToken>());
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ManageApiKeysTool_PropagatesCreateFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateApiKeyCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<CreateApiKeyResponse>("create_failed"));
-        var tool = new ManageApiKeysTool(mediator);
+        var tool = new ManageApiKeysTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("""{"action":"create","name":"Claude"}"""), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("""{"action":"create","name":"Claude"}"""), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("create_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
+        app.ApiKeys.Should().BeEmpty();
     }
 
     [Fact]
     public async Task ManageApiKeysTool_RejectsInvalidKeyIdForRevoke()
     {
-        var tool = new ManageApiKeysTool(Substitute.For<IMediator>());
+        var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"revoke","key_id":"bad"}"""), UserId, CancellationToken.None);
 
@@ -746,39 +750,37 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task ManageApiKeysTool_RevokesKey()
     {
-        var keyId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<RevokeApiKeyCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new ManageApiKeysTool(mediator);
+        var key = ApiKey.Create(UserId, "Claude").Value.Entity;
+        app.ApiKeys.Add(key);
+        var tool = new ManageApiKeysTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse($$"""{"action":"revoke","key_id":"{{keyId}}"}"""), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse($$"""{"action":"revoke","key_id":"{{key.Id}}"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(keyId.ToString());
+        key.IsRevoked.Should().BeTrue();
+        result.EntityId.Should().Be(key.Id.ToString());
         result.EntityName.Should().Be("Revoked API key");
-        await mediator.Received(1).Send(Arg.Is<RevokeApiKeyCommand>(c => c.UserId == UserId && c.KeyId == keyId), Arg.Any<CancellationToken>());
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ManageApiKeysTool_PropagatesRevokeFailure()
     {
-        var keyId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<RevokeApiKeyCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("revoke_failed"));
-        var tool = new ManageApiKeysTool(mediator);
+        var key = ApiKey.Create(UserId, "Claude").Value.Entity;
+        app.ApiKeys.Add(key);
+        var tool = new ManageApiKeysTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse($$"""{"action":"revoke","key_id":"{{keyId}}"}"""), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse($$"""{"action":"revoke","key_id":"{{Guid.NewGuid()}}"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("revoke_failed");
+        result.Error.Should().Be(ErrorMessages.ApiKeyNotFound.Message);
+        key.IsRevoked.Should().BeFalse();
     }
 
     [Fact]
     public async Task ManageApiKeysTool_RejectsUnsupportedAction()
     {
-        var tool = new ManageApiKeysTool(Substitute.For<IMediator>());
+        var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
 
@@ -789,46 +791,44 @@ public class ChecklistPlatformToolTests
     [Fact]
     public async Task SendSupportRequestTool_RequiresSubjectAndMessage()
     {
-        var tool = new SendSupportRequestTool(Substitute.For<IMediator>());
+        var tool = new SendSupportRequestTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"subject":"Help"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("subject and message are required.");
+        await app.Email.DidNotReceiveWithAnyArgs().SendSupportEmailAsync(default!, default!, default!, default!, default);
     }
 
     [Fact]
     public async Task SendSupportRequestTool_ReturnsFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SendSupportCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("support_failed"));
-        var tool = new SendSupportRequestTool(mediator);
+        var tool = new SendSupportRequestTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
-            Parse("""{"name":"Alex","email":"t@example.com","subject":"Help","message":"Need support"}"""),
-            UserId,
+            Parse("""{"subject":"Help","message":"Need support"}"""),
+            Guid.NewGuid(),
             CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("support_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
+        await app.Email.DidNotReceiveWithAnyArgs().SendSupportEmailAsync(default!, default!, default!, default!, default);
     }
 
     [Fact]
     public async Task SendSupportRequestTool_ReturnsSuccess()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SendSupportCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new SendSupportRequestTool(mediator);
+        var tool = new SendSupportRequestTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
-            Parse("""{"name":"Alex","email":"t@example.com","subject":"Help","message":"Need support"}"""),
+            Parse("""{"subject":"Help","message":"Need support"}"""),
             UserId,
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Support request sent");
+        await app.Email.Received(1).SendSupportEmailAsync(
+            "Alex", "alex@example.com", "Help", Arg.Is<string>(body => body.EndsWith("Need support")), Arg.Any<CancellationToken>());
     }
 
     [Fact]
