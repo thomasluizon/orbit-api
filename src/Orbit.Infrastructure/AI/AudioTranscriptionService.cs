@@ -130,24 +130,37 @@ public sealed partial class AudioTranscriptionService : IAudioTranscriptionServi
     }
 
     /// <summary>
-    /// Whisper invents text on silence. A segment is dropped when it passes the silence rule of openai/whisper
-    /// (transcribe.py): <c>no_speech_prob</c> above <see cref="NoSpeechThreshold"/> and <c>avg_logprob</c> below
-    /// <see cref="LogProbThreshold"/>. A response with no segment is treated as silence.
+    /// Whisper invents text on silence, also when it is sure of it. A segment is dropped when <c>no_speech_prob</c>
+    /// is above <see cref="NoSpeechThreshold"/>, with no <c>avg_logprob</c> test: a silent clip kept "you" under the
+    /// AND rule of openai/whisper (transcribe.py). The two values and the duration of each segment are logged, never
+    /// its text. A response with no segment is treated as silence.
     /// </summary>
-    internal static string? SpokenText(AudioTranscription transcription)
+    internal string? SpokenText(AudioTranscription transcription)
     {
-        var spoken = transcription.Segments
-            .Where(segment => !IsSilence(segment))
-            .Select(segment => segment.Text?.Trim())
-            .Where(text => !string.IsNullOrWhiteSpace(text));
+        var spoken = new List<string>();
+        foreach (var segment in transcription.Segments)
+        {
+            var silence = IsSilence(segment);
+            LogSegment(_logger, segment.NoSpeechProbability, segment.AverageLogProbability,
+                (segment.EndTime - segment.StartTime).TotalSeconds, silence);
+            if (silence)
+                continue;
+
+            var text = segment.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(text))
+                spoken.Add(text);
+        }
         return string.Join(' ', spoken);
     }
 
     private static bool IsSilence(TranscribedSegment segment) =>
-        segment.NoSpeechProbability > NoSpeechThreshold && segment.AverageLogProbability < LogProbThreshold;
+        segment.NoSpeechProbability > NoSpeechThreshold;
 
     internal const float NoSpeechThreshold = 0.6f;
-    internal const float LogProbThreshold = -1.0f;
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Information,
+        Message = "Audio segment no_speech_prob={NoSpeechProb} avg_logprob={AvgLogProb} duration_s={DurationSeconds} dropped={Dropped}")]
+    private static partial void LogSegment(ILogger logger, float noSpeechProb, float avgLogProb, double durationSeconds, bool dropped);
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Audio transcription failed")]
     private static partial void LogTranscriptionFailed(ILogger logger, Exception ex);
