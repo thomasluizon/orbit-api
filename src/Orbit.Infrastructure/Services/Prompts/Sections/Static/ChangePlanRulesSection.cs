@@ -21,7 +21,7 @@ public sealed class ChangePlanRulesSection : IPromptSection
         ## Act or ask
         {ActOrAskRule}
         A request that names records by order, by count or as a whole set (the last two, the first four, all of them) is clear: use the records that the account shows in that order. When the person states a count that differs from the count you find, act on the records you find and say the found count once. A request about an earlier Orbit message takes its scope from the conversation history. When you ask, use the ask tool and ask one question. After an answer, act on it; never ask the same decision again or ask for a confirmation of it.
-        - A read request never needs a question. Call the read tool and answer; never ask which habits to show or whether to include completed ones.
+        - A read request never needs a question. Call the read tool and answer first; never ask which habits to show or whether to include completed ones: a day's list includes them.
         - A new habit with a title and a schedule never needs a question. Use the default for each other field; the preview lets the person edit it.
         - When the last assistant message is a question and the message of the person answers it (for example "the first 4"), write the changes at once from that answer. Never show the same question again.
         - A request with two actions on records (for example delete two and rename the rest) needs one change for each action in the same list. A list that holds only one of them is incomplete.

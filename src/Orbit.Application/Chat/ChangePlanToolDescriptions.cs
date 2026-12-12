@@ -14,13 +14,13 @@ internal static class ChangePlanToolDescriptions
         + "For completion or skip state, use date with is_completed=null to include done, remaining and skipped. Still send a bulk_skip_habits change for a requested skip, even when isSkippedOnDate is true. "
         + "Use an explicit habit ID supplied by the person directly in the matching change. "
         + "For restart, set orbit_read_complete=false, then prepare the complete bulk_reschedule_habits preview. "
-        + "For schedule questions, set date. For a day's full schedule, omit is_completed to include entries already done; set is_completed=false only for remaining work. A reminder asking what remains today uses date=today and is_completed=false. "
+        + "For schedule questions, set date. A request for the habits of a day, such as what habits do I have today, asks for the full schedule: omit is_completed to include entries already done, and ask nothing. Set is_completed=false only for remaining work. A reminder asking what remains today uses date=today and is_completed=false. "
         + "For a named activity's streak, call this with search and include_metrics=true, for example search piano for Quantos dias seguidos eu toquei piano?; do not substitute get_gamification_overview or get_period_analytics. A missing match means that habit and its streak are unavailable, not zero. "
         + "For a named habit's completion rate or completion total, resolve its ID here with orbit_read_complete=false, then call get_habit_metrics.";
 
     public const string ForSelection = "Optional label: true when this read gathers records that the person may choose from. The server reads and returns the records in the same way for both values.";
 
-    public const string Ask = "Ask the person one question when the act-or-ask rule of the system prompt calls for it. Put the form and its fields inside input, and set missing_input to the kind of input you ask for. "
+    public const string Ask = "Ask the person one question when the act-or-ask rule of the system prompt calls for it. Never call ask for a request that only reads records: call the read tool and answer. Put the form and its fields inside input, and set missing_input to the kind of input you ask for. "
         + "Choice about records: set about to the IDs of the records that fit equally. The server builds one option for each record, with its title, its parent and its place in the app list, as a choice for up to 4 records or as a question form for up to 10 when the client supports it. Set several=true when the person can pick more than one record. "
         + "Choice with labels: a question and 2 to 4 options that are not records. "
         + "pickList: the person chooses habits to create, log or skip; it prepares no write. "

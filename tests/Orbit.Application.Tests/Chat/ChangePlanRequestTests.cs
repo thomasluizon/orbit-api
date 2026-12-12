@@ -109,6 +109,16 @@ public partial class ProcessUserChatCommandHandlerTests
         ChangePlanToolDescriptions.ForSelection.Should().NotContain("then ask").And.NotContain("requires ask");
     }
 
+    [Fact]
+    public void ChangePlanToolDescriptions_AnswerADayReadWithNoQuestion()
+    {
+        ChangePlanToolDescriptions.QueryHabits.Should().Contain(
+            "A request for the habits of a day, such as what habits do I have today, asks for the full schedule: "
+            + "omit is_completed to include entries already done, and ask nothing.");
+        ChangePlanToolDescriptions.Ask.Should().Contain(
+            "Never call ask for a request that only reads records: call the read tool and answer.");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
