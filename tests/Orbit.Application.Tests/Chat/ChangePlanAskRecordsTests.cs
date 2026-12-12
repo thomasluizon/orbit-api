@@ -1,8 +1,13 @@
 using System.Text.Json;
 using FluentAssertions;
+using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.References;
+using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.Services;
@@ -201,5 +206,131 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.ToolResults.SelectMany(round => round).Where(result => result.Error == ChangeListCompiler.NotPrepared).Should().BeEmpty();
         run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
+    }
+
+    [Theory]
+    [InlineData("en", "Walk", "Mark the walk as done")]
+    [InlineData("en", "Walk", "I did my walk today, log it")]
+    [InlineData("en", "Walk", "Check off Walk for today")]
+    [InlineData("pt-BR", "Caminhada", "Marca a caminhada como feita")]
+    [InlineData("pt-BR", "Caminhada", "fiz a caminhada hoje, registra pra mim")]
+    [InlineData("pt-BR", "Caminhada", "dá check na Caminhada de hoje")]
+    public async Task ChangePlanAskRecords_ALogOfBothRecordsOfOneNamedTitleLeadsToOneAsk(string language, string title, string message)
+    {
+        Habit[] walks = [CreateHabit(title), CreateHabit(title)];
+        var run = await ReplayTurnAsync(message, language, walks, [[LogCall(walks)], [AboutAsk(walks)]]);
+
+        run.Held.Should().BeEmpty();
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle()
+            .Which.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("Mark both walks as done")]
+    [InlineData("Log my walks")]
+    [InlineData("Log all the walk entries")]
+    public async Task ChangePlanAskRecords_WordsForSeveralRecordsNeedNoQuestion(string message)
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        var run = await ReplayTurnAsync(message, "en", walks, [[LogCall(walks)]]);
+
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).Should().BeEmpty();
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
+    }
+
+    [Theory]
+    [InlineData("en", "the first 4", "Do I delete the last two or the first two? Which ones do you keep?", 0, 6)]
+    [InlineData("pt-BR", "sim, os 2 últimos", "Você quer excluir os 2 últimos?", 4, 6)]
+    [InlineData("pt-BR", "isso, apaga os dois últimos", "Você quer excluir os 2 últimos?", 3, 5)]
+    public async Task ChangePlanAskRecords_ARequestThatTheConversationAnswersReachesAPreviewWithNoQuestion(
+        string language, string message, string lastQuestion, int from, int to)
+    {
+        Habit[] water = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Water - 710ml"))];
+        var run = await ReplayTurnAsync(message, language, water,
+            [[AboutAsk(water[from..to])], [DeleteCall(water[4..]), RenameCall(water[..4])]],
+            [new("user", "Delete two of my Water habits."), new("assistant", lastQuestion)]);
+
+        run.Issued.Should().BeEmpty();
+        run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("repeated_decision");
+        run.Held.Select(request => request.OperationId).Should().BeEquivalentTo("bulk_delete_habits", "bulk_update_habits");
+    }
+
+    [Theory]
+    [InlineData("""{"id":"ok","type":"yesNo","prompt":"Quer que eu crie?"}""")]
+    [InlineData("""{"id":"ok","type":"singleChoice","prompt":"Quer que eu crie?","options":[{"id":"y","label":"Sim"},{"id":"n","label":"Não"}]}""")]
+    public async Task ChangePlanAskRecords_AYesOrNoApprovalQuestionIsRefusedOnce(string question)
+    {
+        var ask = new AiToolCall("ask", "ask", ParseArguments(
+            $$"""{"form":"question","missing_input":"preference","questions":[{{question}}]}"""));
+        var run = await ReplayTurnAsync("coloca isso no app pra mim", "pt-BR", [], [[ask], [ask]]);
+
+        run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Which.Error.Should().Be("preview_asks_approval");
+        run.Issued.Should().ContainSingle("the model can send the question again when it cannot prepare the change");
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_ATypedAnswerToACardThatNamesTheTitleInItsOptionsNeedsNoQuestionAgain()
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        var context = JsonSerializer.Serialize(new
+        {
+            assistant_text = "",
+            assistant_parts = new { parts = new[] { new { block = new { title = "Which one?", options = new[] { new { label = "Walk" } } } } } }
+        });
+        var run = await ReplayTurnAsync("The second one in the list", "en", walks, [[LogCall(walks[1..])]],
+            [new("user", "Log it."), new("assistant", context) { ServerOwned = true }]);
+
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
+    }
+
+    private sealed record ReplayedTurn(List<AgentExecuteOperationRequest> Held, List<IssuedAiBlock> Issued,
+        List<IReadOnlyList<AiToolCallResult>> ToolResults);
+
+    private static AiToolCall LogCall(IEnumerable<Habit> habits) => new("bulk_log_habits", "log",
+        JsonSerializer.SerializeToElement(new { habit_ids = habits.Select(habit => habit.Id) }));
+
+    private static AiToolCall AboutAsk(IEnumerable<Habit> habits) => new("ask", "ask", JsonSerializer.SerializeToElement(new
+    {
+        form = "choice",
+        missing_input = "record_selection",
+        question = "Which one?",
+        about = habits.Select(habit => habit.Id.ToString())
+    }));
+
+    /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
+    private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
+        List<ChatHistoryMessage>? history = null)
+    {
+        EnableChangePlan();
+        var user = User.Create("Reader", "reader@example.test").Value;
+        user.SetLanguage(language);
+        SetupUserAndPayGate(user);
+        SetupSelectionHabits(habits);
+        var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
+        var delete = new BulkDeleteHabitsTool(_mediator, _habitRepo);
+        var update = new BulkUpdateHabitsTool(_mediator);
+        var log = new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService,
+            new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork));
+        var handler = CreateHandler(query, delete, update, log, RealAskTool());
+        var held = HoldSelectionReplayWrites(query, delete, update, log);
+        var issued = new List<IssuedAiBlock>();
+        _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var replies = rounds.Select(calls => new AiResponse { ConversationContext = TestConversationContext, ToolCalls = calls })
+            .Append(new AiResponse { TextMessage = "Ready." }).ToArray();
+        SetupAiResponse(replies[0]);
+        var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
+        var next = 1;
+        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
+                Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
+                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Result.Success(replies[Math.Min(next++, replies.Length - 1)]));
+
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history,
+            ClientContext: new(SupportsParts: true, PartKinds: ["habitList", "choice", "question"],
+                SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        return new(held, issued, toolResults);
     }
 }
