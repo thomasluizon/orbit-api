@@ -76,6 +76,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test tools/__tests__/*.test.mjs
 
+      - name: Instruction budgets
+        if: ${{ !cancelled() }}
+        run: node tools/check-instructions.mjs
+
       - name: API release admission tests
         if: ${{ !cancelled() }}
         run: node --test .github/scripts/release-admission.test.mjs .github/scripts/stripe-webhook-version.test.mjs .github/scripts/render-release-image.test.mjs

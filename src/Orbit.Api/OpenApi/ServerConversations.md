@@ -1,5 +1,12 @@
 # Server-owned AI conversations
 
+## Contents
+
+- [Server-owned AI conversations](#server-owned-ai-conversations)
+- [HTTP contract](#http-contract)
+- [Retention and export](#retention-and-export)
+- [Data export and account erasure](#data-export-and-account-erasure)
+
 `astra_conversation_recording` gates synchronous encrypted conversation storage,
 private chat images, server history and conversation reads. Its default remains
 off. Publish the matching privacy and export copy before enabling it for an

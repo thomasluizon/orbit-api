@@ -1,5 +1,12 @@
 # Habit ranking consumer contract
 
+## Contents
+
+- [Habit ranking consumer contract](#habit-ranking-consumer-contract)
+- [Query and window](#query-and-window)
+- [HTTP reads](#http-reads)
+- [Response and block](#response-and-block)
+
 Select an identity from [artifacts.json](artifacts.json), following [README.md](README.md).
 
 ## Query and window
