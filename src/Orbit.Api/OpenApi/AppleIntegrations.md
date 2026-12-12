@@ -1,5 +1,11 @@
 # Apple integrations
 
+## Contents
+
+- [Apple integrations](#apple-integrations)
+- [Configuration](#configuration)
+- [Sign-in transport](#sign-in-transport)
+
 All capabilities default to disabled. No Apple credentials are included in the repository.
 
 ## Configuration

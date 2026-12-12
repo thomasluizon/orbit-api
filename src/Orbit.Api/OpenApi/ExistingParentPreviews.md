@@ -1,5 +1,10 @@
 # Existing parent previews
 
+## Contents
+
+- [Existing parent previews](#existing-parent-previews)
+- [Combined account changes](#combined-account-changes)
+
 Pending operation items append optional `fieldOptions`. Each entry names an editable
 field, whether a choice is required, and its offered JSON values with display labels.
 It appears only on an item with an unresolved parent choice, with `required: true`.
