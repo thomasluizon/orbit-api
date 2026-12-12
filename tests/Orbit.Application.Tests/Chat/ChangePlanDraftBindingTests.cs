@@ -49,7 +49,7 @@ public partial class ProcessUserChatCommandHandlerTests
         _pendingClarificationStore.GetForResolutionAsync(clarificationId, UserId, Arg.Any<CancellationToken>()).Returns(_ => stashed);
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        SetupAiResponse(ChangeList(shape, null, false, ("new-draft", "bulk_create_habits", new { habits = new[] { new { title } } })));
+        SetupAiResponse(ChangeList(null, false, ("new-draft", "bulk_create_habits", new { habits = new[] { new { title } } })));
         var conversations = new List<AiConversationContext>();
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Do<AiConversationContext>(conversations.Add),
@@ -84,8 +84,6 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("pt-BR", true, ChangeDeclarationShape.Kinds)]
     [InlineData("en", false, ChangeDeclarationShape.Kinds)]
     [InlineData("pt-BR", false, ChangeDeclarationShape.Kinds)]
-    [InlineData("en", true, ChangeDeclarationShape.Wrapper)]
-    [InlineData("pt-BR", true, ChangeDeclarationShape.Wrapper)]
     public async Task AskFormMap_DraftBindsToTheCompileErrorOfACreateChange(string language, bool bound, ChangeDeclarationShape shape)
     {
         var turn = await RunDraftCreateTurnAsync(language, shape, bound ? "new-draft" : "another-draft");
@@ -116,8 +114,6 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData("en", ChangeDeclarationShape.Kinds)]
     [InlineData("pt-BR", ChangeDeclarationShape.Kinds)]
-    [InlineData("en", ChangeDeclarationShape.Wrapper)]
-    [InlineData("pt-BR", ChangeDeclarationShape.Wrapper)]
     public async Task AskFormMap_TheAnswerOfABoundDraftCreatesThePreviewOfTheCreateChange(string language, ChangeDeclarationShape shape)
     {
         var turn = await RunDraftCreateTurnAsync(language, shape, "new-draft");
@@ -132,7 +128,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var outcomes = R9fWriteExecutor(turn.Create, turn.Bulk);
         var requests = new List<AiToolRequest>();
         _aiIntentService.SendWithToolsAsync(Arg.Do<AiToolRequest>(requests.Add), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(call => Result.Success(ChangeList(shape, null, true,
+            .Returns(call => Result.Success(ChangeList(null, true,
                 ("answered-draft", "bulk_create_habits", new { habits = new[] { ValidatedDraft(call.Arg<AiToolRequest>()) } }))));
 
         var answer = await turn.Handler.Handle(new(UserId, string.Empty, BlockAnswer: new AiBlockAnswer(block.Id, ["day"]),

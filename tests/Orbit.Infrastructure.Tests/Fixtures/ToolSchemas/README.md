@@ -47,10 +47,10 @@ The same exporter on the current source writes the compact schemas to the tempor
 
 ## Regenerate the change list baseline
 
-`change-list-baseline.json.gz` pins a hash of each typed change list declaration, for each declaration shape and each client. Any change to a chat tool schema changes it, a description included. Update it in the same commit as `inlined.json.gz`:
+`change-list-baseline.json.gz` pins a hash of each typed change list declaration, for each client. Any change to a chat tool schema changes it, a description included. Update it in the same commit as `inlined.json.gz`:
 
 ```sh
 ORBIT_ACCEPT_CHANGE_LIST_BASELINE=1 dotnet test tests/Orbit.Infrastructure.Tests --filter 'FullyQualifiedName~ChangeListCatalogTests.EachShapeAndCatalog_MatchesThePinnedSchemaBaseline'
 ```
 
-Then check that only the changed tools differ. In the wrapper shape, `propose_changes` holds every write tool, so it changes with each of them.
+Then check that only the changed tools differ.

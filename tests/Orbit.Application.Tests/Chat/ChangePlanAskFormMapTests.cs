@@ -139,7 +139,7 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<AgentClientContext?>()).Returns(clarificationId);
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        SetupAiResponse(ChangeList(ChangeDeclarationShape.Kinds, null, false,
+        SetupAiResponse(ChangeList(null, false,
             ("new-draft", "bulk_create_habits", new { habits = new[] { new { title } } })));
         var conversations = new List<AiConversationContext>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Do<AiConversationContext>(conversations.Add),
