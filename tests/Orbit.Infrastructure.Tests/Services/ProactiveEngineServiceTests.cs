@@ -568,6 +568,8 @@ public sealed class ProactiveEngineServiceTests
                 facts.RootElement.GetProperty("HadScheduledHabitsYesterday").GetBoolean().Should().BeTrue();
                 facts.RootElement.GetProperty("HadPositiveLogsYesterday").GetBoolean().Should().BeFalse();
                 facts.RootElement.GetProperty("HadRecentActivity").GetBoolean().Should().BeTrue();
+                facts.RootElement.GetProperty("HabitCount").GetInt32().Should().Be(1);
+                item.Text.Should().Contain("1 habit");
             }
             if (!ProactiveRules.MayPush(trigger))
                 h.Db.ProactiveItems.Any(i => i.Trigger == trigger && i.PushedAtUtc.HasValue).Should().BeFalse();

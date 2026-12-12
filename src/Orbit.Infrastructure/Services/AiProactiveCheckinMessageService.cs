@@ -306,13 +306,14 @@ public sealed partial class AiProactiveCheckinMessageService(
     private static string FitTemplateText(ProactiveFacts facts, bool pt)
     {
         var titles = facts.HabitTitles.Where(title => !string.IsNullOrWhiteSpace(title) && !title.Any(char.IsControl)).Take(1).ToList();
-        var goal = string.IsNullOrWhiteSpace(facts.GoalTitle) || facts.GoalTitle.Any(char.IsControl) ? null : facts.GoalTitle;
+        var goal = string.IsNullOrWhiteSpace(facts.GoalTitle) ? null
+            : new string(facts.GoalTitle.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
         while (true)
         {
             var text = TemplateText(facts, pt, FormatHabits(facts, titles, pt), goal);
             if (text.Length <= ProactiveRules.MaxTextLength) return text;
             if (titles.Count > 0) titles.RemoveAt(titles.Count - 1);
-            else if (goal is not null) goal = null;
+            else if (goal is not null) goal = Shorten(goal, text.Length - ProactiveRules.MaxTextLength);
             else throw new InvalidOperationException("Proactive template exceeds its text limit.");
         }
     }
@@ -329,6 +330,13 @@ public sealed partial class AiProactiveCheckinMessageService(
         if (remaining == 0) return title;
         return pt ? string.Create(CultureInfo.InvariantCulture, $"{title} e mais {remaining}")
             : string.Create(CultureInfo.InvariantCulture, $"{title} and {remaining} more");
+    }
+
+    private static string Shorten(string title, int excess)
+    {
+        var keep = title.Length - excess - 1;
+        if (char.IsHighSurrogate(title[keep - 1])) keep--;
+        return title[..keep].TrimEnd() + "\u2026";
     }
 
     private static string Quoted(string title) => $"\u201c{title}\u201d";
@@ -355,12 +363,28 @@ public sealed partial class AiProactiveCheckinMessageService(
                 $"With {facts.TimedEventCount} {(facts.TimedEventCount == 1 ? "event" : "events")} today, choose a gap before fitting in a habit."),
             (ProactiveTrigger.GoalBehind, true) => $"Para {(goal is null ? "sua meta" : $"a meta {Quoted(goal)}")}, escolha um próximo passo menor que caiba no seu dia.",
             (ProactiveTrigger.GoalBehind, false) => $"For {(goal is null ? "your goal" : $"the goal {Quoted(goal)}")}, choose a smaller next step that fits your day.",
-            (ProactiveTrigger.WeeklyReview, true) => "Olhe a semana passada e escolha o que manter ou ajustar.",
-            (ProactiveTrigger.WeeklyReview, false) => "Look back at last week and choose what to keep or adjust.",
+            (ProactiveTrigger.WeeklyReview, _) => WeeklyTemplateText(facts, pt),
             (ProactiveTrigger.MorningPlan, true) => $"Para começar a manhã, escolha o que cabe: {habits}.",
             (ProactiveTrigger.MorningPlan, false) => $"This morning, choose your starting point: {habits}.",
             _ => throw new ArgumentOutOfRangeException(nameof(facts))
         };
+    }
+
+    private static string WeeklyTemplateText(ProactiveFacts facts, bool pt)
+    {
+        var culture = pt ? PortugueseCulture : EnglishCulture;
+        if (facts.TotalCompletions is not { } done || facts.TotalScheduled is not { } scheduled)
+        {
+            var start = facts.PeriodFrom?.Month == facts.PeriodTo?.Month ? "%d" : "d 'de' MMMM";
+            return pt
+                ? string.Create(culture, $"Reveja a semana de {facts.PeriodFrom?.ToString(start, culture)} a {facts.PeriodTo:d 'de' MMMM} e escolha o que manter ou ajustar.")
+                : string.Create(culture, $"From {facts.PeriodFrom:MMMM d} to {facts.PeriodTo:MMMM d}, choose what to keep or adjust.");
+        }
+        var before = facts.PreviousCompletions is not { } previous ? string.Empty
+            : pt ? string.Create(culture, $", contra {previous} na anterior") : string.Create(culture, $", against {previous} the week before");
+        return pt
+            ? string.Create(culture, $"Semana passada: {done} de {scheduled} {(scheduled == 1 ? "conclusão prevista" : "conclusões previstas")}{before}; escolha o que manter ou ajustar.")
+            : string.Create(culture, $"Last week: {done} of {scheduled} planned {(scheduled == 1 ? "completion" : "completions")}{before}; choose what to keep or adjust.");
     }
 
     [GeneratedRegex(@"\b(plan|plans|price|prices|upgrade|pro|premium|subscription|trial|free|plano|planos|preço|preços|assine|assinatura|grátis)\b|[$€£＄]", RegexOptions.IgnoreCase)]

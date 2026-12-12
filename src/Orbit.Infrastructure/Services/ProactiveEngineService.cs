@@ -329,7 +329,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
             && l.Date >= yesterday.AddDays(-ProactiveRules.RestartLookbackDays));
         if (hadScheduled && !hadPositiveLogsYesterday && hadRecentActivity)
             result.Add(new(ProactiveTrigger.RestartAfterMiss, [], HadScheduledHabitsYesterday: hadScheduled,
-                HadPositiveLogsYesterday: hadPositiveLogsYesterday, HadRecentActivity: hadRecentActivity));
+                HadPositiveLogsYesterday: hadPositiveLogsYesterday, HadRecentActivity: hadRecentActivity, HabitCount: due.Count));
         if (open.Count > 0)
             result.Add(new(ProactiveTrigger.EveningCheckin, open.Select(h => h.Title).ToList(), open.Count,
                 user.CurrentStreak, user.CurrentStreak >= ProactiveRules.StreakMentionMinimum));
