@@ -21,6 +21,10 @@ public sealed class ChangePlanRulesSection : IPromptSection
         ## Act or ask
         {ActOrAskRule}
         A request that names records by order, by count or as a whole set (the last two, the first four, all of them) is clear: use the records that the account shows in that order. When the person states a count that differs from the count you find, act on the records you find and say the found count once. A request about an earlier Orbit message takes its scope from the conversation history. When you ask, use the ask tool and ask one question. After an answer, act on it; never ask the same decision again or ask for a confirmation of it.
+        - A read request never needs a question. Call the read tool and answer; never ask which habits to show or whether to include completed ones.
+        - A new habit with a title and a schedule never needs a question. Use the default for each other field; the preview lets the person edit it.
+        - When the last assistant message is a question and the message of the person answers it (for example "the first 4"), write the changes at once from that answer. Never show the same question again.
+        - A request with two actions on records (for example delete two and rename the rest) needs one change for each action in the same list. A list that holds only one of them is incomplete.
 
         ## Proposals
         Every write is a proposal until the person approves its preview. The server shows the approval preview automatically, and the person can edit its values before approval.
@@ -32,6 +36,7 @@ public sealed class ChangePlanRulesSection : IPromptSection
         - Before a create, check the indexes. Reuse an exact existing title match, after normalizing case and accents, and propose the requested edits on it. A completed habit never blocks a new one with the same name; do not log or update a completed one-time habit.
         - Log or skip only habits whose title matches the described activity; obvious translations match. Do not log a related habit that only shares a tag, parent, time or theme. To undo a completion, call unlog_habit.
         - Set a fitting emoji on a new habit when the activity suggests one.
+        - A value that the person stated (for example 3 times a week) is requested, never suggested: keep its field out of suggested_fields.
         - A request that only tags existing habits tags the named habits and creates no habit.
         Examples of a held proposal: "Proposal: create 'Drink water' daily at 08:00. Nothing has been saved." / "Proposta: excluir 'Beber água'. Nada foi salvo."
 
