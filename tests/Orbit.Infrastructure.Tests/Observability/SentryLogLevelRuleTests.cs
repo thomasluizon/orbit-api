@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +23,7 @@ namespace Orbit.Infrastructure.Tests.Observability;
 public class SentryLogLevelRuleTests
 {
     private const string HangfireServerCategory = "Hangfire.Processing.BackgroundExecution";
+    private const string AiIntentCategory = "Orbit.Infrastructure.Services.AiIntentService";
     private const string UnlistedCategory = "Orbit.Api.Probe.UnlistedCategory";
 
     [Theory]
@@ -114,6 +117,85 @@ public class SentryLogLevelRuleTests
 
         capture.LoggerFactory.CreateLogger(UnlistedCategory).LogError(
             new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()), "Request path failed");
+
+        capture.Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AiProviderLog_WithTransportFailureAndNoResponse_CreatesZeroSentryEvents()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(AiIntentCategory).LogError(
+            AiProviderFailureFactory.WithoutResponse(), "AI API call failed");
+
+        capture.Events.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public void AiProviderLog_WithTransientStatus_CreatesZeroSentryEvents(HttpStatusCode status)
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(AiIntentCategory).LogError(
+            AiProviderFailureFactory.WithStatus(status), "AI API call failed");
+
+        capture.Events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AiProviderLog_WithWrappedTransientFailure_CreatesZeroSentryEvents()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(AiIntentCategory).LogError(
+            new InvalidOperationException("wrapper", AiProviderFailureFactory.WithStatus(HttpStatusCode.ServiceUnavailable)),
+            "AI API call failed");
+
+        capture.Events.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public void AiProviderLog_WithPermanentStatus_CreatesOneSentryEvent(HttpStatusCode status)
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(AiIntentCategory).LogError(
+            AiProviderFailureFactory.WithStatus(status), "AI API call failed");
+
+        capture.Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AiProviderLog_WithQuotaExhausted429_CreatesOneSentryEvent()
+    {
+        using var capture = SentryCapture.Start();
+        const string quotaBody = "{\"error\":{\"code\":\"insufficient_quota\",\"type\":\"insufficient_quota\"}}";
+
+        capture.LoggerFactory.CreateLogger(AiIntentCategory).LogError(
+            AiProviderFailureFactory.WithStatus(HttpStatusCode.TooManyRequests, quotaBody), "AI API call failed");
+
+        capture.Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AiProviderLog_WithJsonException_CreatesOneSentryEvent()
+    {
+        using var capture = SentryCapture.Start();
+
+        capture.LoggerFactory.CreateLogger(AiIntentCategory).LogError(
+            new JsonException("Unexpected token"), "AI API call failed");
 
         capture.Events.Should().ContainSingle();
     }
