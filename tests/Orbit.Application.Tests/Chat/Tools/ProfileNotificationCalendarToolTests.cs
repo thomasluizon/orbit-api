@@ -6,6 +6,7 @@ using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Notifications.Queries;
 using Orbit.Application.Profile.Commands;
@@ -15,14 +16,18 @@ using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class ProfileNotificationCalendarToolTests
+public sealed class ProfileNotificationCalendarToolTests : IDisposable
 {
-    private static readonly Guid UserId = Guid.NewGuid();
+    private readonly ProfileToolPipeline app = new();
+    private IMediator Mediator => app.Mediator;
+    private Guid UserId => app.User.Id;
+
+    public void Dispose() => app.Dispose();
 
     [Fact]
     public void ToolMetadata_ExposesNamesAndSchemas()
     {
-        var mediator = Substitute.For<IMediator>();
+        var mediator = Mediator;
         typeof(IAiTool).Assembly.GetTypes()
             .Where(type => type is { IsAbstract: false, IsInterface: false }
                 && typeof(ToggleProfileSettingTool).IsAssignableFrom(type))
@@ -69,16 +74,7 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task GetProfileTool_ReturnsSuccessPayload()
     {
-        var mediator = Substitute.For<IMediator>();
-        var profile = new ProfileResponse(
-            UserId, "Alex", "alex@example.com", "America/Sao_Paulo",
-            false, true, true, true, true, true, true, true, "pt-BR", "Pro", true, false, null, null,
-            5, 100, false, false, false, null, null, false, 1, 500, 5, "Achiever",
-            0, 10, 12, 2, null, null,
-            false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false);
-        mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(profile));
-        var tool = new GetProfileTool(mediator);
+        var tool = new GetProfileTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
@@ -90,21 +86,18 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task GetProfileTool_ReturnsFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<ProfileResponse>("user_not_found"));
-        var tool = new GetProfileTool(mediator);
+        var tool = new GetProfileTool(Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("user_not_found");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_RequiresAction()
     {
-        var tool = new UpdateProfilePreferencesTool(Substitute.For<IMediator>());
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
@@ -115,24 +108,21 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task UpdateProfilePreferencesTool_SetsTimezone()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetTimezoneCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_timezone","timezone":"America/New_York"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Timezone set to America/New_York");
-        await mediator.Received(1).Send(
-            Arg.Is<SetTimezoneCommand>(command => command.UserId == UserId && command.TimeZone == "America/New_York"),
-            Arg.Any<CancellationToken>());
+        app.User.TimeZone.Should().Be("America/New_York");
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await app.UserDates.Received(1).InvalidateUserDatePreferencesAsync(UserId, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_RequiresTimezone()
     {
-        var tool = new UpdateProfilePreferencesTool(Substitute.For<IMediator>());
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_timezone"}"""), UserId, CancellationToken.None);
 
@@ -143,21 +133,19 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task UpdateProfilePreferencesTool_SetsLanguage()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetLanguageCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_language","language":"pt-BR"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        app.User.Language.Should().Be("pt-BR");
         result.EntityName.Should().Be("Language set to pt-BR");
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_RequiresWeekStartDay()
     {
-        var tool = new UpdateProfilePreferencesTool(Substitute.For<IMediator>());
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_week_start_day"}"""), UserId, CancellationToken.None);
 
@@ -168,7 +156,7 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task UpdateProfilePreferencesTool_RequiresClockFormatFlag()
     {
-        var tool = new UpdateProfilePreferencesTool(Substitute.For<IMediator>());
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_clock_format"}"""), UserId, CancellationToken.None);
 
@@ -179,25 +167,20 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task UpdateProfilePreferencesTool_SetsClockFormat()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetClockFormatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"action":"set_clock_format","uses_24_hour_clock":false}"""),
             UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        await mediator.Received(1).Send(
-            Arg.Is<SetClockFormatCommand>(command => command.UserId == UserId && !command.Uses24HourClock),
-            Arg.Any<CancellationToken>());
+        app.User.Uses24HourClockPreference.Should().BeFalse();
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_RequiresThemePreferenceProperty()
     {
-        var tool = new UpdateProfilePreferencesTool(Substitute.For<IMediator>());
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_theme_preference"}"""), UserId, CancellationToken.None);
 
@@ -208,10 +191,7 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task UpdateProfilePreferencesTool_SetsThemePreference()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetThemePreferenceCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"action":"set_theme_preference","theme_preference":"dark"}"""),
@@ -219,55 +199,51 @@ public class ProfileNotificationCalendarToolTests
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        app.User.ThemePreference.Should().Be("dark");
         result.EntityName.Should().Be("Theme preference updated");
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_CompletesOnboarding()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CompleteOnboardingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"complete_onboarding"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        app.User.HasCompletedOnboarding.Should().BeTrue();
         result.EntityName.Should().Be("Onboarding completed");
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_CompletesTour()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CompleteTourCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"complete_tour"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        app.User.HasCompletedTour.Should().BeTrue();
         result.EntityName.Should().Be("Tour completed");
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_ResetsTour()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<ResetTourCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateProfilePreferencesTool(mediator);
+        app.User.CompleteTour();
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"reset_tour"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        app.User.HasCompletedTour.Should().BeFalse();
         result.EntityName.Should().Be("Tour reset");
     }
 
     [Fact]
     public async Task UpdateProfilePreferencesTool_ReturnsFailureForUnsupportedAction()
     {
-        var tool = new UpdateProfilePreferencesTool(Substitute.For<IMediator>());
+        var tool = new UpdateProfilePreferencesTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
 
@@ -278,35 +254,32 @@ public class ProfileNotificationCalendarToolTests
     [Fact]
     public async Task SetAiSummaryTool_BuildsAiSummaryDisabledEntityName()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetAiSummaryCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new SetAiSummaryTool(mediator);
+        app.User.SetAiSummary(true);
+        var tool = new SetAiSummaryTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"enabled":false}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        app.User.AiSummaryEnabled.Should().BeFalse();
         result.EntityName.Should().Be("AI summary disabled");
     }
 
     [Fact]
-    public async Task SetAiSummaryTool_PropagatesMediatorFailure()
+    public async Task SetAiSummaryTool_PropagatesCommandFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetAiSummaryCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("summary_failed"));
-        var tool = new SetAiSummaryTool(mediator);
+        app.User.StartTrial(DateTime.UtcNow.AddDays(-1));
+        var tool = new SetAiSummaryTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"enabled":true}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("summary_failed");
+        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
     }
 
     [Fact]
     public async Task SetAiSummaryTool_RequiresEnabled()
     {
-        var tool = new SetAiSummaryTool(Substitute.For<IMediator>());
+        var tool = new SetAiSummaryTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{}"""), UserId, CancellationToken.None);
 

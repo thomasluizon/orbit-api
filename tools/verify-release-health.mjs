@@ -1,3 +1,5 @@
+import { pollUntil } from "./poll-until.mjs"
+
 const url = process.argv[2]
 const expected = process.env.COMMIT_SHA
 const commitPattern = /^[a-f0-9]{40}$/
@@ -7,49 +9,19 @@ if (!url || !commitPattern.test(expected ?? "")) {
   process.exit(1)
 }
 
-const started = performance.now()
-const deadline = started + 180_000
-let attempts = 0
-let lastStatus = "<unknown>"
-let lastCommit = "<unknown>"
-let lastResult = "no-response"
-let matched = false
-
-while (performance.now() < deadline) {
-  const timeout = Math.floor(Math.min(10_000, deadline - performance.now()))
-  if (timeout < 1) break
-  attempts += 1
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(timeout), redirect: "error" })
-    if (response.ok) {
-      const health = await response.json()
-      const status = health?.status
-      const commit = health?.commit
-      if (typeof status === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(status)) lastStatus = status
-      if (typeof commit === "string" && commitPattern.test(commit)) lastCommit = commit
-      lastResult = "health-mismatch"
-      if (status === "Healthy" && commit === expected && performance.now() < deadline) {
-        lastResult = "healthy-target"
-        matched = true
-        break
-      }
-    } else {
-      lastResult = "http-error"
-      await response.body?.cancel()
-    }
-  } catch {
-    lastResult = "request-or-json-error"
-  }
-
-  const remaining = deadline - performance.now()
-  if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(5000, remaining)))
+let [lastStatus, lastCommit, lastResult] = ["<unknown>", "<unknown>", "no-response"]
+const read = async timeout => {
+  lastResult = "request-or-json-error"
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeout), redirect: "error" })
+  if (!response.ok) { lastResult = "http-error"; return await response.body?.cancel() }
+  const health = await response.json()
+  if (typeof health?.status === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(health.status)) lastStatus = health.status
+  if (typeof health?.commit === "string" && commitPattern.test(health.commit)) lastCommit = health.commit
+  lastResult = "health-mismatch"
+  return health
 }
 
-const elapsed = ((performance.now() - started) / 1000).toFixed(3)
-const diagnostic = `expected=${expected} status=${lastStatus} commit=${lastCommit} attempts=${attempts} elapsed=${elapsed}s result=${lastResult}`
-if (matched) {
-  console.log(`Release health converged: ${diagnostic}`)
-} else {
-  console.error(`Release health deadline exhausted: ${diagnostic}`)
-  process.exitCode = 1
-}
+const { matched, attempts, elapsed } = await pollUntil(read, health => health?.status === "Healthy" && health?.commit === expected)
+const diagnostic = `expected=${expected} status=${lastStatus} commit=${lastCommit} attempts=${attempts} elapsed=${elapsed}s result=${matched ? "healthy-target" : lastResult}`
+console[matched ? "log" : "error"](`${matched ? "Release health converged" : "Release health deadline exhausted"}: ${diagnostic}`)
+process.exitCode = matched ? 0 : 1

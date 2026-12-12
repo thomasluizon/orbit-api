@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -96,7 +97,8 @@ public sealed class ProactiveEngineServiceTests
     [InlineData("pt-BR", true)]
     public async Task Current_RefreshesLeafCountAfterEachLogWithoutAnotherPush(string language, bool nested)
     {
-        using var h = new Harness(19);
+        var logger = new CapturingLogger();
+        using var h = new Harness(19, logger: logger);
         h.User.SetLanguage(language);
         var leaves = nested ? h.SeedNestedRoutine() : Enumerable.Range(1, 3).Select(i =>
             Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, $"Habit {i}",
@@ -131,6 +133,7 @@ public sealed class ProactiveEngineServiceTests
                 var stored = await h.Db.ProactiveItems.AsNoTracking().SingleAsync();
                 stored.FactsJson.Should().Be(JsonSerializer.Serialize(initial.Facts));
                 h.Db.ChangeTracker.HasChanges().Should().BeFalse();
+                logger.Entries.Should().Contain((LogLevel.Debug, "Proactive item EveningCheckin no longer matches its facts; showing the grounded template"));
             }
             await h.Run();
         }
@@ -162,6 +165,140 @@ public sealed class ProactiveEngineServiceTests
         facts.TotalScheduled.Should().Be(35);
         facts.TotalCompletions.Should().Be(5);
         facts.BadHabitSlips.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_NamesTheStrongestAndTheMostSlippedHabitGroupWithTheWeekBefore()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        Habit Add(string title, Guid? parent = null)
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, title, FrequencyUnit.Day, 1,
+                Today.AddDays(-30), ParentHabitId: parent, CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+            h.Db.Habits.Add(habit);
+            return habit;
+        }
+        var water = Add("Water");
+        var glassA = Add("Glass A", water.Id);
+        var glassB = Add("Glass B", water.Id);
+        var read = Add("Read");
+        foreach (var day in Enumerable.Range(1, 14))
+        {
+            var date = Today.AddDays(-day);
+            if (day > 7 || day <= 4) glassA.Log(date, advanceDueDate: false);
+            if (day > 7 || day <= 3) glassB.Log(date, advanceDueDate: false);
+            if (day <= 9) read.Log(date, advanceDueDate: false);
+        }
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.HabitTitles.Should().Equal("Read", "Water");
+        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 2), new HabitWeek(3, 7, 7));
+        facts.TotalScheduled.Should().Be(21);
+        facts.TotalCompletions.Should().Be(4 + 3 + 7);
+        facts.PreviousCompletions.Should().Be(7 + 7 + 2);
+        var morning = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.MorningPlan);
+        morning.FactsJson.Should().NotContain("PreviousCompletions").And.NotContain("WeekHabits");
+    }
+
+    [Fact]
+    public async Task WeeklyReview_CountsAFlexibleHabitByItsTargetAndEachHabitDayOnce()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gym = Flexible(h, "Gym", FrequencyUnit.Week, 5);
+        var pills = Flexible(h, "Pills", FrequencyUnit.Day, 3);
+        foreach (var day in new[] { 1, 2, 3, 4, 5, 8, 10 }) gym.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        LowerWeeklyTargetToThree(gym);
+        foreach (var day in Enumerable.Range(1, 14))
+            for (var time = 0; time < 3; time++) pills.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(3 + 7);
+        facts.TotalCompletions.Should().Be(3 + 7);
+        facts.PreviousCompletions.Should().Be(2 + 7);
+        facts.HabitTitles.Should().Equal("Pills", "Gym");
+        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 7), new HabitWeek(3, 3, 2));
+    }
+
+    [Fact]
+    public async Task WeeklyReview_NamesTheStrongestThenTheMostSlippedThenTheMostGainedHabit()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var read = Flexible(h, "Read", FrequencyUnit.Day, 1);
+        var run = Flexible(h, "Run", FrequencyUnit.Week, 5);
+        var walk = Flexible(h, "Walk", FrequencyUnit.Day, 1);
+        foreach (var day in Enumerable.Range(1, 14)) read.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var day in new[] { 1, 8, 9, 10, 11, 12 }) run.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var day in new[] { 1, 2, 3, 4, 8 }) walk.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        LowerWeeklyTargetToThree(run);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.HabitTitles.Should().Equal("Read", "Run", "Walk");
+        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 7), new HabitWeek(1, 3, 3), new HabitWeek(4, 7, 1));
+        facts.PreviousCompletions.Should().Be(7 + 3 + 1);
+    }
+
+    private static void LowerWeeklyTargetToThree(Habit habit) =>
+        habit.Update(new HabitUpdateParams(HabitSchedule.Flexible, habit.Title, null, FrequencyUnit.Week, 3, null, false, null, UserToday: Today))
+            .IsSuccess.Should().BeTrue();
+
+    [Fact]
+    public async Task WeeklyReview_GivesAMonthlyOrYearlyTargetNoWeeklyExpectation()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var yearly = Flexible(h, "Dentist", FrequencyUnit.Year, 12);
+        var monthly = Flexible(h, "Budget", FrequencyUnit.Month, 1);
+        var daily = Flexible(h, "Read", FrequencyUnit.Day, 1);
+        foreach (var habit in new[] { yearly, monthly })
+            habit.Log(new DateOnly(2030, 10, 4), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        daily.Log(Today.AddDays(-1), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(7);
+        facts.TotalCompletions.Should().Be(1);
+        facts.PreviousCompletions.Should().Be(0);
+        facts.HabitTitles.Should().Equal("Read");
+        facts.WeekHabits.Should().Equal(new HabitWeek(1, 7, 0));
+    }
+
+    [Fact]
+    public async Task WeeklyReview_CountsButNeverNamesADeletedHabitOrAFinishedTask()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gone = Flexible(h, "Gone", FrequencyUnit.Day, 1);
+        var task = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, h.User.Id, "Renew passport", null, null,
+            Today.AddDays(-2), CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        h.Db.Habits.Add(task);
+        foreach (var day in Enumerable.Range(1, 14)) gone.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        task.Log(Today.AddDays(-2)).IsSuccess.Should().BeTrue();
+        gone.SoftDelete(Today.AddDays(-3).ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(5 + 1);
+        facts.HabitTitles.Should().BeEmpty();
+        facts.WeekHabits.Should().BeEmpty();
+    }
+
+    private static Habit Flexible(Harness h, string title, FrequencyUnit unit, int quantity)
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, h.User.Id, title, unit, quantity,
+            Today.AddDays(-30), CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        h.Db.Habits.Add(habit);
+        return habit;
     }
 
     [Theory]
@@ -350,6 +487,23 @@ public sealed class ProactiveEngineServiceTests
             System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal);
 
         await AssertStatusReadOnly(h, item!.Id, active);
+    }
+
+    [Fact]
+    public async Task Today_TheMorningLineStaysWhileItNamesAnOpenHabitAndTheWeeklyLineTakesOverAfterIt()
+    {
+        using var h = new Harness(8);
+        h.SeedTrigger(ProactiveTrigger.WeeklyReview);
+        await h.Run();
+        (await h.Db.ProactiveItems.Select(i => i.Trigger).ToListAsync()).Should().Contain([ProactiveTrigger.WeeklyReview, ProactiveTrigger.MorningPlan]);
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.MorningPlan);
+
+        var habit = await h.Db.Habits.SingleAsync();
+        h.Db.HabitLogs.Add(habit.Log(Today).Value);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.WeeklyReview);
     }
 
     [Theory]
@@ -965,6 +1119,15 @@ public sealed class ProactiveEngineServiceTests
         public override DateTimeOffset GetUtcNow() => new(Now);
     }
 
+    private sealed class CapturingLogger : ILogger<ProactiveEngineService>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
+    }
+
     internal sealed class Harness : IDisposable
     {
         private readonly SqliteOrbitDbContextFactory _factory;
@@ -979,7 +1142,8 @@ public sealed class ProactiveEngineServiceTests
         public ProactiveEngineService Engine { get; }
         public FeatureFlagService Flags { get; }
 
-        public Harness(int hour, CountingDbCommandInterceptor? interceptor = null, bool lifetime = true)
+        public Harness(int hour, CountingDbCommandInterceptor? interceptor = null, bool lifetime = true,
+            ILogger<ProactiveEngineService>? logger = null)
         {
             _factory = interceptor is null ? new() : new(interceptor);
             Clock = new(Today.ToDateTime(new TimeOnly(hour, 0), DateTimeKind.Utc));
@@ -996,7 +1160,7 @@ public sealed class ProactiveEngineServiceTests
                 new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), Clock, Substitute.For<IUnitOfWork>());
             Flags = new(Db, _flagCache, Substitute.For<Microsoft.Extensions.Hosting.IHostEnvironment>(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
             Engine = new(Db, Clock, Messages, ExecutingJobs(Push), Calendar, tokens, Analytics, dates, Flags,
-                NullLogger<ProactiveEngineService>.Instance);
+                logger ?? NullLogger<ProactiveEngineService>.Instance);
         }
 
         public void AtHour(int hour) => Clock.Now = Today.ToDateTime(new TimeOnly(hour, 0), DateTimeKind.Utc);
