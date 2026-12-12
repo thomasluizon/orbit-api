@@ -106,7 +106,6 @@ public class CreateSubHabitCommandHandler(
 
     private static Result<Habit> BuildHabit(CreateSubHabitCommand request, Habit parent, DateOnly userToday, int position)
     {
-        var childDueDate = request.StartDate ?? request.DueDate ?? (parent.NextDueDate > userToday ? parent.NextDueDate : userToday);
         var opts = request.Options ?? new HabitCommandOptions();
 
         var frequencyUnit = request.FrequencyUnit;
@@ -136,6 +135,9 @@ public class CreateSubHabitCommandHandler(
         if (schedule.IsFailure)
             return schedule.PropagateError<Habit>();
 
+        var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, request.StartDate, request.DueDate);
+        var childDueDate = startDate ?? dueDate ?? (parent.NextDueDate > userToday ? parent.NextDueDate : userToday);
+
         return Habit.Create(new HabitCreateParams(schedule.Value,
             request.UserId,
             request.Title,
@@ -159,7 +161,7 @@ public class CreateSubHabitCommandHandler(
             RepeatReminder: opts.RepeatReminder,
             Position: position,
             IntervalWeeks: intervalWeeks,
-            StartDate: request.StartDate,
+            StartDate: startDate,
             MonthDays: monthDays));
 
     }

@@ -115,9 +115,7 @@ internal static class BulkHabitSubtree
         if (schedule.IsFailure)
             return schedule.PropagateError<Habit>();
 
-        var (startDate, dueDate) = parent is null
-            ? OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate)
-            : (item.StartDate, item.DueDate);
+        var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate);
 
         return Habit.Create(new HabitCreateParams(schedule.Value,
             userId, item.Title, frequencyUnit, frequencyQuantity,

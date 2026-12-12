@@ -70,26 +70,56 @@ public partial class McpWritePersistenceTests
     }
 
     [Fact]
-    public async Task CreateSubHabit_StartDateUnderOneTimeParent_NamesDueDateUntilTheFoldShips()
+    public async Task CreateSubHabit_StartDateUnderOneTimeParent_SetsTheChildDueDate()
     {
         using var fixture = await StartDateFixture.CreateAsync(null);
 
         var result = await fixture.Tools.CreateSubHabit(fixture.Principal, fixture.Habit.Id.ToString(), "Pack", startDate: "2026-04-19");
 
-        result.IsError.Should().BeTrue();
-        result.AsText().Should().Contain("takes dueDate, not startDate").And.NotContain("valid calendar date");
+        result.IsError.Should().NotBeTrue(result.AsText());
+        var child = await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Pack");
+        child.Schedule.Should().Be(HabitSchedule.OneTime);
+        child.NextDueDate.Should().Be(new DateOnly(2026, 4, 19));
     }
 
     [Fact]
-    public async Task BulkCreateHabits_NestedStartDateUnderOneTimeParent_NamesDueDateUntilTheFoldShips()
+    public async Task CreateSubHabit_StartDateUnderRecurringParent_KeepsTheRecurrenceAnchor()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(FrequencyUnit.Day);
+
+        var result = await fixture.Tools.CreateSubHabit(fixture.Principal, fixture.Habit.Id.ToString(), "Stretch",
+            frequencyUnit: "Day", startDate: "2026-04-25");
+
+        result.IsError.Should().NotBeTrue(result.AsText());
+        (await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Stretch")).ScheduledStartDate
+            .Should().Be(new DateOnly(2026, 4, 25));
+    }
+
+    [Fact]
+    public async Task BulkCreateHabits_NestedStartDateUnderOneTimeParent_SetsTheChildDueDate()
     {
         using var fixture = await StartDateFixture.CreateAsync(null);
 
         var result = await fixture.Tools.BulkCreateHabits(fixture.Principal,
             """[{"title":"Trip","dueDate":"2026-07-10","subHabits":[{"title":"Pack","startDate":"2026-07-09"}]}]""");
 
-        result.IsError.Should().BeTrue();
-        result.AsText().Should().Contain("takes dueDate, not startDate").And.NotContain("valid calendar date");
+        result.IsError.Should().NotBeTrue(result.AsText());
+        var child = await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Pack");
+        child.Schedule.Should().Be(HabitSchedule.OneTime);
+        child.NextDueDate.Should().Be(new DateOnly(2026, 7, 9));
+    }
+
+    [Fact]
+    public async Task BulkCreateHabits_NestedStartDateUnderRecurringParent_KeepsTheRecurrenceAnchor()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(null);
+
+        var result = await fixture.Tools.BulkCreateHabits(fixture.Principal,
+            """[{"title":"Gym","frequencyUnit":"Week","frequencyQuantity":1,"days":["Monday"],"startDate":"2026-07-06","subHabits":[{"title":"Warm up","frequencyUnit":"Week","frequencyQuantity":1,"days":["Monday"],"startDate":"2026-07-13"}]}]""");
+
+        result.IsError.Should().NotBeTrue(result.AsText());
+        (await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Warm up")).ScheduledStartDate
+            .Should().Be(new DateOnly(2026, 7, 13));
     }
 
     [Fact]

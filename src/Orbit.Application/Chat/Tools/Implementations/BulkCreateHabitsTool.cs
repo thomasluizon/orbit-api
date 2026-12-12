@@ -438,7 +438,7 @@ public partial class BulkCreateHabitsTool(
             }
         };
 
-        properties["start_date"] = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. Also set due_date to the requested first date so it is visible in the approval preview." };
+        properties["start_date"] = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. On a one-time task it sets the due date. Also set due_date to the requested first date so it is visible in the approval preview." };
         properties["placement"] = new
         {
             type = JsonSchemaTypes.String,

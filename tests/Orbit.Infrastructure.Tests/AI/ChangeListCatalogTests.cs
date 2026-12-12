@@ -135,6 +135,20 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A chat schema change must refresh every pinned schema fixture. The fixture README is the place that names them,
+    /// so each gzip fixture and the accept variable of this baseline must appear in it.
+    /// </summary>
+    [Fact]
+    public void TheFixtureReadme_NamesEachPinnedSchemaFixture()
+    {
+        var directory = Path.GetDirectoryName(BaselinePath())!;
+        var readme = File.ReadAllText(Path.Combine(directory, "README.md"));
+        foreach (var fixture in Directory.GetFiles(directory, "*.json.gz"))
+            readme.Should().Contain(Path.GetFileName(fixture));
+        readme.Should().Contain(AcceptVariable);
+    }
+
     [Theory]
     [InlineData("legacy")]
     [InlineData("composition")]
