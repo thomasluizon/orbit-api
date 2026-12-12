@@ -17,7 +17,14 @@ public sealed class GetLatestConversationQueryHandler(IConversationTurnRecorder 
         if (!(await flags.GetEnabledKeysForUserAsync(request.UserId, cancellationToken)).Contains(FeatureFlagKeys.AiConversationRecording))
             return Result.Failure<ConversationPage>(ConversationErrors.NotFound);
         var conversation = await store.GetLatestAsync(request.UserId, request.ConversationId, request.BeforeOrder, request.PageSize, cancellationToken);
-        return conversation is null ? Result.Failure<ConversationPage>(ConversationErrors.NotFound)
-            : Result.Success(await sameTitleDetail.WriteAsync(request.UserId, conversation, request.ClientContext, cancellationToken));
+        if (conversation is null)
+            return Result.Failure<ConversationPage>(ConversationErrors.NotFound);
+        var readable = conversation with
+        {
+            Turns = [.. conversation.Turns.Select(turn => turn.Role == "user"
+                ? turn with { Content = AiQuestionAnswerText.ReadStored(turn.Content, request.ClientContext?.Locale) }
+                : turn)]
+        };
+        return Result.Success(await sameTitleDetail.WriteAsync(request.UserId, readable, request.ClientContext, cancellationToken));
     }
 }

@@ -33,6 +33,32 @@ public class ConversationEndpointHandlersTests
         }
     }
 
+    [Fact]
+    public async Task Latest_ShowsAnOldStoredQuestionAnswerAsPlainLines()
+    {
+        var user = Guid.NewGuid();
+        var conversation = Guid.NewGuid();
+        var stored = "{\"form\":\"question\",\"blockId\":\"" + Guid.NewGuid() + "\",\"title\":\"Plan\",\"questions\":["
+            + "{\"id\":\"yes\",\"type\":\"yesNo\",\"prompt\":\"Ready?\"},"
+            + "{\"id\":\"when\",\"type\":\"singleChoice\",\"prompt\":\"When?\",\"options\":[{\"id\":\"a\",\"label\":\"Morning\"},{\"id\":\"b\",\"label\":\"Evening\"}]}],"
+            + "\"answers\":[{\"questionId\":\"yes\",\"boolean\":true},{\"questionId\":\"when\",\"selectedIds\":[\"b\"]}]}";
+        var turns = new[]
+        {
+            new ConversationDisplayTurn(Guid.NewGuid(), 1, "user", DateTime.UtcNow, stored, null, "[]", null),
+            new ConversationDisplayTurn(Guid.NewGuid(), 2, "user", DateTime.UtcNow, "{\"form\":\"question\" broken", null, "[]", null),
+            new ConversationDisplayTurn(Guid.NewGuid(), 3, "user", DateTime.UtcNow, "Plain text", null, "[]", null)
+        };
+        var store = Substitute.For<IConversationTurnRecorder>();
+        var flags = Substitute.For<IFeatureFlagService>();
+        flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
+        store.GetLatestAsync(user, conversation, null, 40, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation, turns, null));
+        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits())
+            .Handle(new(user, conversation, ClientContext: new(Locale: "pt-BR")), default);
+        result.Value.Turns[0].Content.Should().Be("Ready?\nSim\n\nWhen?\nEvening");
+        result.Value.Turns[1].Content.Should().Be("{\"form\":\"question\" broken");
+        result.Value.Turns[2].Content.Should().Be("Plain text");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
