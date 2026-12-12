@@ -46,6 +46,19 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ShortPrompt_TellsTheModelWhenNoQuestionIsNeeded()
+    {
+        var prompt = ShortPrompt(new SystemPromptBuilder(), new PromptBuildRequest([]));
+
+        prompt.Should().ContainAll(
+            "A read request never needs a question.",
+            "A new habit with a title and a schedule never needs a question.",
+            "write the changes at once from that answer. Never show the same question again.",
+            "needs one change for each action in the same list",
+            "keep its field out of suggested_fields");
+    }
+
+    [Fact]
     public void ShortPrompt_KeepsTheLanguageGroundingSafetyAndProposalRules()
     {
         var prompt = ShortPrompt(new SystemPromptBuilder(), new PromptBuildRequest([]));
