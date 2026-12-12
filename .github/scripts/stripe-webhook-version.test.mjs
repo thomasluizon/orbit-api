@@ -95,19 +95,16 @@ test('the same URL reads once and checks its own endpoints after a deploy', asyn
 })
 
 test('the library side must serve the released commit', async () => {
-  const { fetchImpl } = server({
-    [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'd'.repeat(40)),
-  })
+  const { fetchImpl } = server({ [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'd'.repeat(40)) })
   await assert.rejects(verify(staging, staging, sha, fetchImpl, quick), /not b{40} \(attempts=\d+ elapsed=\d+\.\d{3}s\)$/)
 })
 
 test('the library side polls past an old instance, a failed read and a missing route until the released commit answers', async () => {
-  const body = commit => health({ libraryApiVersion: library, endpointApiVersions: [library] }, commit)
-  const answers = [() => { throw new TypeError('fetch failed') }, () => new Response('Not Found', { status: 404 }), () => Response.json(body('a'.repeat(40))), () => Response.json(body(sha))]
+  const body = commit => Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }, commit))
+  const answers = [() => { throw new TypeError('fetch failed') }, () => new Response('Not Found', { status: 404 }), () => body('a'.repeat(40)), () => body(sha)]
   let calls = 0
-  const result = await verify(staging, staging, sha, async () => answers[calls++](), { budgetMs: 5000, intervalMs: 1 })
+  assert.match((await verify(staging, staging, sha, async () => answers[calls++](), { budgetMs: 5000, intervalMs: 1 })).message, /accepts/)
   assert.equal(calls, 4)
-  assert.match(result.message, /accepts/)
 })
 
 test('the library side must serve the route', async () => {
