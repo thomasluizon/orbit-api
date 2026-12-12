@@ -877,7 +877,10 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         prompt.Should().Contain("Water").And.Contain("\"PreviousCompletions\":9")
             .And.Contain("\"WeekHabits\":[{\"Done\":6,\"Scheduled\":7,\"PreviousDone\":3}");
-        prompt.Should().Contain("the numbers are days").And.Contain("Use only those numbers");
+        prompt.Should().Contain("Done of Scheduled days for HabitTitles[i]")
+            .And.Contain("TotalCompletions of TotalScheduled are planned completions across all habits")
+            .And.Contain("PreviousCompletions the same count the week before").And.Contain("Use only those numbers");
+        prompt.Should().NotContain("the numbers are days").And.NotContain("the week before in total");
     }
 
     [Fact]
