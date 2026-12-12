@@ -396,17 +396,31 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         var completions = 0;
         var previous = 0;
         var groups = new Dictionary<Guid, WeekTally>();
+        var targeted = new Dictionary<Habit, int[]>();
         for (var date = previousFrom; date <= yesterday; date = date.AddDays(1))
         {
-            var thisWeek = date >= from;
-            foreach (var leaf in Leaves(scheduledByDate[date].ToList()))
+            var week = date >= from ? 0 : 1;
+            var leaves = Leaves(scheduledByDate[date].ToList());
+            foreach (var leaf in leaves.Where(HasWeeklyTarget))
             {
-                var done = leaf.Logs.Count(l => l.Date == date && l.Value > 0);
-                var root = RootOf(leaf, byId);
-                if (!groups.TryGetValue(root.Id, out var tally)) groups[root.Id] = tally = new(root.Title);
-                if (thisWeek) { scheduled++; completions += done; tally.Scheduled++; if (done > 0) tally.Done++; }
-                else { previous += done; if (done > 0) tally.PreviousDone++; }
+                if (!targeted.TryGetValue(leaf, out var counts)) targeted[leaf] = counts = new int[4];
+                counts[week]++;
+                if (leaf.Logs.Any(l => l.Date == date && l.Value > 0)) counts[2 + week]++;
             }
+            foreach (var group in leaves.Where(h => !HasWeeklyTarget(h)).GroupBy(h => RootOf(h, byId)))
+            {
+                var done = group.Select(leaf => leaf.Logs.Any(l => l.Date == date && l.Value > 0)).ToList();
+                if (!groups.TryGetValue(group.Key.Id, out var tally)) groups[group.Key.Id] = tally = new(group.Key.Title);
+                if (week == 0) { scheduled += done.Count; completions += done.Count(d => d); tally.Scheduled++; if (done.All(d => d)) tally.Done++; }
+                else { previous += done.Count(d => d); if (done.All(d => d)) tally.PreviousDone++; }
+            }
+        }
+        foreach (var (habit, counts) in targeted)
+        {
+            var target = habit.FrequencyQuantity ?? 1;
+            var tally = groups[habit.Id] = new(habit.Title) { Scheduled = Math.Min(counts[0], target), Done = Math.Min(counts[2], Math.Min(counts[0], target)) };
+            tally.PreviousDone = Math.Min(counts[3], Math.Min(counts[1], target));
+            scheduled += tally.Scheduled; completions += tally.Done; previous += tally.PreviousDone;
         }
         var slips = allHabits.Where(h => h.IsBadHabit).SelectMany(h => h.Logs)
             .Count(l => l.Value > 0 && l.Date >= from && l.Date <= yesterday);
@@ -416,6 +430,9 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
             TotalCompletions: completions, TotalScheduled: scheduled, BadHabitSlips: slips, PreviousCompletions: previous,
             WeekHabits: picked.Select(t => new HabitWeek(t.Done, t.Scheduled, t.PreviousDone)).ToList());
     }
+
+    private static bool HasWeeklyTarget(Habit habit) =>
+        habit.Schedule == HabitSchedule.Flexible && habit.FrequencyUnit is not (null or FrequencyUnit.Day);
 
     private static Habit RootOf(Habit habit, Dictionary<Guid, Habit> byId)
     {
@@ -630,7 +647,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Proactive evaluation failed for user {UserId}")]
     private static partial void UserFailed(ILogger logger, Exception exception, Guid userId);
-    [LoggerMessage(Level = LogLevel.Information, Message = "Proactive item {Trigger} no longer matches its facts; showing the grounded template")]
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Proactive item {Trigger} no longer matches its facts; showing the grounded template")]
     private static partial void FactsChanged(ILogger logger, ProactiveTrigger trigger);
     [LoggerMessage(Level = LogLevel.Debug, Message = "Calendar read skipped for proactive user {UserId}")]
     private static partial void CalendarSkipped(ILogger logger, Guid userId);

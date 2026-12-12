@@ -117,7 +117,7 @@ public sealed partial class AiProactiveCheckinMessageService(
         ProactiveTrigger.EveningCheckin => "Evening; help choose what fits from the open habits, recognizing completed progress only if supplied.",
         ProactiveTrigger.BusyCalendarDay => "Morning with a busy calendar; choose a gap before fitting a habit into it, without inventing free time.",
         ProactiveTrigger.GoalBehind => "A goal is behind or at risk; name it and offer to make its next step manageable, without inventing a deadline or progress.",
-        ProactiveTrigger.WeeklyReview => "Review of last week against the week before. WeekHabits[i] describes HabitTitles[i]: Done of Scheduled this week, PreviousDone the week before. Name the habit that held up or the one that slipped using only those numbers, and offer one small next step; never claim a pattern the numbers do not show.",
+        ProactiveTrigger.WeeklyReview => "Review of last week against the week before. WeekHabits[i] describes HabitTitles[i]: Done of Scheduled days this week (for a habit with a weekly target, Done of its target), PreviousDone the days done the week before. Name the habit that held up or the one that slipped using only those numbers, and offer one small next step; never claim a pattern the numbers do not show.",
         ProactiveTrigger.MorningPlan => "Morning; help choose a starting point from the supplied scheduled habits, without implying they are all still open.",
         _ => throw new ArgumentOutOfRangeException(nameof(facts))
     };

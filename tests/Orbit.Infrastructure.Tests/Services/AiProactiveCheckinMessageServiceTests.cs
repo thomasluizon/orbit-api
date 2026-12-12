@@ -797,7 +797,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
     private static ProactiveFacts Weekly(int? previous = 9, int done = 12, int scheduled = 20) => new(ProactiveTrigger.WeeklyReview,
         ["Water", "Read"], PeriodFrom: new(2030, 10, 7), PeriodTo: new(2030, 10, 13), TotalCompletions: done, TotalScheduled: scheduled,
-        BadHabitSlips: 0, PreviousCompletions: previous, WeekHabits: [new(3, 14, 14), new(7, 7, 2)]);
+        BadHabitSlips: 0, PreviousCompletions: previous, WeekHabits: [new(3, 7, 6), new(7, 7, 2)]);
 
     [Theory]
     [InlineData("en", 9, 12, 20, "Last week you did 12 of 20 scheduled habits, against 9 the week before; choose what to keep or adjust.")]
@@ -850,9 +850,9 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
     public static TheoryData<string, ProactiveFacts, string, string, string> ProactiveLineCases => new()
     {
-        { "pt-BR", Weekly() with { HabitTitles = ["Water", "Read"], WeekHabits = [new(3, 14, 6), new(7, 7, 2)], PeriodFrom = new(2030, 10, 7), PeriodTo = new(2030, 10, 13) },
+        { "pt-BR", Weekly() with { HabitTitles = ["Water", "Read"], WeekHabits = [new(3, 7, 6), new(7, 7, 2)], PeriodFrom = new(2030, 10, 7), PeriodTo = new(2030, 10, 13) },
             "Sua {{habit:0|água}} caiu de 6 para 3 dias na semana de 7 a 13 de outubro.", "água", "6" },
-        { "en", Weekly() with { WeekHabits = [new(3, 14, 6), new(7, 7, 2)] },
+        { "en", Weekly() with { WeekHabits = [new(3, 7, 6), new(7, 7, 2)] },
             "Your {{habit:1|reading}} held at 7 of 7 days this week, up from 2, so keep it going.", "reading", "7" },
         { "pt-BR", new(ProactiveTrigger.MorningPlan, ["Water - 2L", "Update LinkedIn profile"], HabitCount: 2),
             "Para a manhã, comece com {{habit:0|seus 2 litros de água}} e depois {{habit:1|atualizar o perfil do LinkedIn}}.", "água", "LinkedIn" },
@@ -882,7 +882,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     [InlineData("pt-BR", "Seu {{habit:1|hábito de leitura}} foi a 7 de 7 dias; mantenha-o.", "Seu hábito de leitura foi a 7 de 7 dias; mantenha-o.")]
     public async Task WeeklyModelLine_MayUseTheHabitNumbersAndTheDaysOfThePeriod(string locale, string candidate, string expected)
     {
-        var facts = Weekly() with { WeekHabits = [new(3, 14, 6), new(7, 7, 2)] };
+        var facts = Weekly() with { WeekHabits = [new(3, 7, 6), new(7, 7, 2)] };
 
         var result = await Service(candidate, line: Line(candidate, facts)).GenerateAsync(facts, locale, ["Water", "Read"], default);
 

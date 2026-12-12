@@ -414,6 +414,8 @@ public sealed class ProactiveEngineServiceTests
                 facts.RootElement.GetProperty("HadScheduledHabitsYesterday").GetBoolean().Should().BeTrue();
                 facts.RootElement.GetProperty("HadPositiveLogsYesterday").GetBoolean().Should().BeFalse();
                 facts.RootElement.GetProperty("HadRecentActivity").GetBoolean().Should().BeTrue();
+                facts.RootElement.GetProperty("HabitCount").GetInt32().Should().Be(1);
+                item.Text.Should().Contain("1 habit").And.NotContain("your habits");
             }
             if (!ProactiveRules.MayPush(trigger))
                 h.Db.ProactiveItems.Any(i => i.Trigger == trigger && i.PushedAtUtc.HasValue).Should().BeFalse();
@@ -504,8 +506,8 @@ public sealed class ProactiveEngineServiceTests
         foreach (var day in Enumerable.Range(1, 14))
         {
             var date = Today.AddDays(-day);
-            if (day > 7 || day <= 3) glassA.Log(date, advanceDueDate: false);
-            if (day > 7) glassB.Log(date, advanceDueDate: false);
+            if (day > 7 || day <= 4) glassA.Log(date, advanceDueDate: false);
+            if (day > 7 || day <= 3) glassB.Log(date, advanceDueDate: false);
             if (day <= 9) read.Log(date, advanceDueDate: false);
         }
         await h.Run();
@@ -513,8 +515,31 @@ public sealed class ProactiveEngineServiceTests
         var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
         var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
         facts.HabitTitles.Should().Equal("Read", "Water");
-        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 2), new HabitWeek(3, 14, 14));
-        facts.PreviousCompletions.Should().Be(14 + 2);
+        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 2), new HabitWeek(3, 7, 7));
+        facts.TotalScheduled.Should().Be(21);
+        facts.TotalCompletions.Should().Be(4 + 3 + 7);
+        facts.PreviousCompletions.Should().Be(7 + 7 + 2);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_CountsAFlexibleHabitByItsTargetAndEachHabitDayOnce()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gym = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, h.User.Id, "Gym", FrequencyUnit.Week, 3, Today.AddDays(-30),
+            CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        var pills = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, h.User.Id, "Pills", FrequencyUnit.Day, 3, Today.AddDays(-30),
+            CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        foreach (var day in new[] { 1, 3, 5 }) gym.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var day in Enumerable.Range(1, 7))
+            for (var time = 0; time < 3; time++) pills.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        h.Db.Habits.AddRange(gym, pills);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(3 + 7);
+        facts.TotalCompletions.Should().Be(3 + 7);
     }
 
     [Fact]
