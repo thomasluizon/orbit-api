@@ -1,7 +1,9 @@
 using System.Text.Json;
 using FluentAssertions;
+using Orbit.Application.Chat;
 using Orbit.Application.Chat.References;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -75,5 +77,53 @@ public partial class ProcessUserChatCommandHandlerTests
         failed.Error.Should().Be("unknown_record");
         JsonSerializer.Serialize(failed.Payload).Should().Be($$"""{"error":"unknown_record","count":1,"forms":["{{form}}"]}""");
         JsonSerializer.Serialize(failed).Should().NotContain(run.Stranger.Id.ToString());
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_TheSameRefusedChangeSentAgainRuns()
+    {
+        var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
+            changePlan: true, resend: true);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle()
+            .Which.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"], "the second send runs");
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_AnAnswerToTheLastQuestionNeedsNoQuestionAgain()
+    {
+        List<ChatHistoryMessage> history = [new("user", "Delete a Water habit."), new("assistant", "Which Water - 710ml do you mean?")];
+        var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1])],
+            changePlan: true, history: history);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).Should().BeEmpty();
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_ACountOrAWholeSetNeedsNoQuestion()
+    {
+        var run = await RunShortRequestAsync("Delete the first two Water - 710ml habits.", "en", children => [DeleteCall(children[..2])],
+            changePlan: true);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).Should().BeEmpty();
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_AFailedAskOfTheTurnIsNoReasonToRefuseTheWrite()
+    {
+        var ask = new AiToolCall("ask", "ask", ParseArguments(
+            """{"missing_input":"record_selection","form":"choice","question":"Which?","options":[{"id":"a","label":"First"},{"id":"b","label":"Second"}]}"""));
+        var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
+            firstRound: [ask], parts: false, changePlan: true);
+
+        run.ToolResults.SelectMany(round => round).Where(result => result.Error == ChangeListCompiler.NotPrepared)
+            .Should().BeEmpty("the failed ask used the question of the turn");
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_delete_habits");
     }
 }

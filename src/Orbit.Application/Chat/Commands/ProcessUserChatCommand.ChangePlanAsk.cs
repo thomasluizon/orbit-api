@@ -51,6 +51,38 @@ public partial class ProcessUserChatCommandHandler
             : new(null, TypedAskError(call, "ask_invalid_arguments", new Dictionary<string, object?> { ["detail"] = result.Error }));
     }
 
+    /// <summary>
+    /// The refusal of a change that names one record of a set of records with one title when nothing asks which one. The person
+    /// answered no question of this turn, so the model gets <c>ask_needed</c> once for each record set: it asks, or it sends the
+    /// change again when the message already tells the records apart. A change on two or more records of the set (a count, an
+    /// order or the whole set), or on a record that no other record shares a title with, is never refused.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
+        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
+    {
+        if (results.AskCalled || request.BlockAnswer is not null || AnswersAQuestion(request.History))
+            return [];
+        var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
+        var refused = new List<ChangeError>();
+        foreach (var change in changes)
+        {
+            var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
+            var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
+                .Where(group => group.Count > 1 && group.Count(habit => named.Contains(habit.Id)) == 1)
+                .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
+            if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
+                continue;
+            results.AskNeededRefused.UnionWith(shared);
+            refused.Add(new(change.Id, "arguments", ChangeListCompiler.AskNeeded,
+                "Records with one title fit this change and nothing in this response asks which one. When the message, the conversation or the account does not tell them apart, send one ask with about set to the candidates and no change on them. Otherwise send this change again.",
+                Candidates: [.. shared.Select(id => id.ToString())]));
+        }
+        return refused;
+    }
+
+    private static bool AnswersAQuestion(IReadOnlyList<ChatHistoryMessage>? history) =>
+        history?.LastOrDefault() is { Role: "assistant" } last && last.Content.Contains('?');
+
     private static ToolCallOutcome TypedAskError(AiToolCall call, string code, IReadOnlyDictionary<string, object?>? details = null) =>
         new(TypedToolError(call, code, details), null, null, null, null, FailureKey: code);
 
