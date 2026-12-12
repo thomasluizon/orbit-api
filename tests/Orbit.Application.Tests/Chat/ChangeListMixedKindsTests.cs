@@ -34,14 +34,18 @@ public sealed class ChangeListMixedKindsTests
                 [new PendingOperationChange(record, "Water", field, null, null, "text")], "state"))]),
         null);
 
-    private static Task<ChangeListOutcome> CompileAsync(params (string Kind, string Field, Guid[] Records)[] changes)
+    private static Task<ChangeListOutcome> CompileAsync(params (string Kind, string Field, Guid[] Records)[] changes) =>
+        CompileAfterAsync([], changes);
+
+    private static Task<ChangeListOutcome> CompileAfterAsync(IReadOnlyList<HeldPreview> earlier,
+        params (string Kind, string Field, Guid[] Records)[] changes)
     {
         var proposed = changes.Select((change, index) =>
             new ProposedChange("c" + index, change.Kind, JsonSerializer.SerializeToElement(new { }))).ToArray();
         IReadOnlyList<ChangeResult> prepared = [.. changes.Select((change, index) =>
             Prepared("c" + index, change.Kind, change.Field, change.Records))];
         return new ChangeListCompiler(Registry).CompileAsync(UserId, proposed, new HashSet<Guid>(),
-            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default);
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: earlier);
     }
 
     [Theory]
@@ -88,5 +92,34 @@ public sealed class ChangeListMixedKindsTests
 
         outcome.Errors.Should().BeEmpty();
         outcome.Previews.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task AChangeThatContradictsAPreviewOfAnEarlierRoundHoldsNothing()
+    {
+        var deleted = Guid.NewGuid();
+        var earlier = new HeldPreview("bulk_delete_habits", Prepared("e0", "bulk_delete_habits", "delete", deleted).Preview!);
+
+        var outcome = await CompileAfterAsync([earlier],
+            ("bulk_update_habits", "title", new[] { deleted, Guid.NewGuid() }));
+
+        outcome.Previews.Should().BeEmpty();
+        var error = outcome.Errors.Should().ContainSingle().Subject;
+        error.Change.Should().Be("c0");
+        error.Code.Should().Be(ChangeListCompiler.RecordInTwoChanges);
+        error.Candidates.Should().Equal(deleted.ToString());
+    }
+
+    [Fact]
+    public async Task AnEarlierPreviewOfOtherRecordsLeavesTheListAsItIs()
+    {
+        var earlier = new HeldPreview("delete_habit",
+            Prepared("e0", "bulk_delete_habits", "delete", Guid.NewGuid(), Guid.NewGuid()).Preview!);
+
+        var outcome = await CompileAfterAsync([earlier],
+            ("bulk_update_habits", "title", new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }));
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().ContainSingle();
     }
 }
