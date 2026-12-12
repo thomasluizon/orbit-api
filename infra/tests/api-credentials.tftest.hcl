@@ -274,6 +274,8 @@ run "apple_credentials" {
       render_env_group.staging_api.env_vars["Apns__Topic"].value == "org.useorbit.app.staging",
       render_env_group.production_api.env_vars["Apns__UseSandbox"].value == "false",
       render_env_group.staging_api.env_vars["Apns__UseSandbox"].value == "false",
+      !contains(keys(render_env_group.production_api.env_vars), "Apns__SandboxFallback"),
+      render_env_group.staging_api.env_vars["Apns__SandboxFallback"].value == "true",
     ])
     error_message = "Each API group needs the Apple identifiers of its own app."
   }

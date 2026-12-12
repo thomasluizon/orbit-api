@@ -252,6 +252,101 @@ public sealed partial class PushNotificationServiceTests : IDisposable
         (await _dbContext.PushSubscriptions.CountAsync()).Should().Be(remaining);
     }
 
+    private static HttpResponseMessage ApnsAnswer(HttpStatusCode status, string? reason = null) => new(status)
+    {
+        Content = new StringContent(reason is null ? "" : JsonSerializer.Serialize(new { reason }))
+    };
+
+    private async Task<(int Remaining, List<string> Hosts, bool Delivered)> SendApnsWithFallbackAsync(bool fallback, Func<string, HttpResponseMessage> answer, bool useSandbox = false)
+    {
+        _dbContext.PushSubscriptions.Add(PushSubscription.Create(_userId, "device-token", "apns", "auth").Value);
+        await _dbContext.SaveChangesAsync();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var hosts = new List<string>();
+        var handler = new StubHttpMessageHandler(request =>
+        {
+            hosts.Add(request.RequestUri!.Host);
+            return answer(request.RequestUri.Host);
+        });
+        using var sender = new ApnsPushSender(new HttpClient(handler), Options.Create(new ApnsSettings
+        {
+            KeyId = "KEY",
+            TeamId = "TEAM",
+            Topic = "org.useorbit.app",
+            PrivateKey = key.ExportPkcs8PrivateKeyPem(),
+            UseSandbox = useSandbox,
+            SandboxFallback = fallback
+        }), NullLogger<ApnsPushSender>.Instance, TimeProvider.System);
+        var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings),
+            NullLogger<PushNotificationService>.Instance, new HttpClient(), sender, Substitute.For<IWnsPushSender>());
+        var delivered = await service.TrySendToUserAsync(_userId, "Title", "Body", "/today");
+        return (await _dbContext.PushSubscriptions.CountAsync(), hosts, delivered);
+    }
+
+    [Fact]
+    public async Task Apns_SandboxFallback_BadDeviceTokenFromProduction_SendsOnceToSandboxAndKeepsRow()
+    {
+        var result = await SendApnsWithFallbackAsync(true, host => host == "api.push.apple.com"
+            ? ApnsAnswer(HttpStatusCode.BadRequest, "BadDeviceToken")
+            : ApnsAnswer(HttpStatusCode.OK));
+
+        result.Hosts.Should().Equal("api.push.apple.com", "api.sandbox.push.apple.com");
+        result.Delivered.Should().BeTrue();
+        result.Remaining.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "BadDeviceToken")]
+    [InlineData(HttpStatusCode.Gone, "Unregistered")]
+    public async Task Apns_SandboxFallback_RefusalByBothHosts_MarksTokenStale(HttpStatusCode sandboxStatus, string sandboxReason)
+    {
+        var result = await SendApnsWithFallbackAsync(true, host => host == "api.push.apple.com"
+            ? ApnsAnswer(HttpStatusCode.BadRequest, "BadDeviceToken")
+            : ApnsAnswer(sandboxStatus, sandboxReason));
+
+        result.Hosts.Should().Equal("api.push.apple.com", "api.sandbox.push.apple.com");
+        result.Remaining.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Apns_SandboxFallback_SandboxFailureThatIsNotARefusal_KeepsRow()
+    {
+        var result = await SendApnsWithFallbackAsync(true, host => host == "api.push.apple.com"
+            ? ApnsAnswer(HttpStatusCode.BadRequest, "BadDeviceToken")
+            : ApnsAnswer(HttpStatusCode.ServiceUnavailable, "ServiceUnavailable"));
+
+        result.Remaining.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, null)]
+    [InlineData(HttpStatusCode.Gone, "Unregistered")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "ServiceUnavailable")]
+    public async Task Apns_SandboxFallback_ProductionAnswerOtherThanBadDeviceToken_NeverReachesSandbox(HttpStatusCode status, string? reason)
+    {
+        var result = await SendApnsWithFallbackAsync(true, _ => ApnsAnswer(status, reason));
+
+        result.Hosts.Should().Equal("api.push.apple.com");
+    }
+
+    [Fact]
+    public async Task Apns_SandboxFallbackOff_BadDeviceTokenFromProduction_RemovesRowWithoutSandboxSend()
+    {
+        var result = await SendApnsWithFallbackAsync(false, _ => ApnsAnswer(HttpStatusCode.BadRequest, "BadDeviceToken"));
+
+        result.Hosts.Should().Equal("api.push.apple.com");
+        result.Remaining.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Apns_SandboxFallback_WithSandboxHostConfigured_DoesNotRetry()
+    {
+        var result = await SendApnsWithFallbackAsync(true, _ => ApnsAnswer(HttpStatusCode.BadRequest, "BadDeviceToken"), useSandbox: true);
+
+        result.Hosts.Should().Equal("api.sandbox.push.apple.com");
+        result.Remaining.Should().Be(0);
+    }
+
     [Fact]
     public async Task Apns_PayloadAndToken_AreCompatibleAndReused()
     {
