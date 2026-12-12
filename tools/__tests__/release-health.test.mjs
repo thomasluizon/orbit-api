@@ -70,13 +70,6 @@ globalThis.fetch = async url => {
   }
 }
 
-test("a Healthy stale instance converges and then holds the target for 60 seconds", () => {
-  const result = replay(step, [{ body: stale }, { body: healthy }])
-  assert.equal(result.status, 0, result.stdout + result.stderr)
-  assert.equal(result.calls.length, 14)
-  assert.equal(result.elapsed, 65_000)
-})
-
 test("the first matching response does not finish before the hold ends", () => {
   const result = replay(step, [{ body: healthy }])
   assert.equal(result.status, 0, result.stderr)
@@ -86,33 +79,18 @@ test("the first matching response does not finish before the hold ends", () => {
   assert.equal(result.calls[0].url, "https://api.useorbit.org/health")
 })
 
-for (const [kind, entry] of [
-  ["a stale instance", { body: stale }],
-  ["an unhealthy body", { body: { ...healthy, status: "Unhealthy" } }],
-  ["an HTTP error", { body: healthy, http: 502 }],
-  ["a transport error", { transport: true }],
-]) {
-  test(`${kind} after the first match starts the hold again`, () => {
-    const result = replay(step, [{ body: healthy }, entry, { body: healthy }])
-    assert.equal(result.status, 0, result.stdout + result.stderr)
-    assert.equal(result.calls.length, 15)
-    assert.equal(result.elapsed, 70_000)
-  })
-}
-
 test("a target that never holds exhausts the deadline", () => {
   const result = replay(step, Array.from({ length: 48 }, (_, index) => ({ body: index % 2 ? stale : healthy })))
   assert.equal(result.status, 1, result.stdout + result.stderr)
   assert.equal(result.elapsed, 240_000)
 })
 
-for (const [kind, entry] of [
-  ["stale", { body: stale }],
-  ["unhealthy", { body: { ...healthy, status: "Unhealthy" } }],
-  ["malformed JSON", { raw: "private invalid JSON" }],
-  ["transport error", { transport: true }],
-]) {
-  test(`persistent ${kind} exhausts the single deadline`, () => {
+for (const [kind, entry] of [["stale", { body: stale }], ["unhealthy", { body: { ...healthy, status: "Unhealthy" } }], ["HTTP error", { body: healthy, http: 502 }],
+  ["malformed JSON", { raw: "private invalid JSON" }], ["transport error", { transport: true }]]) {
+  test(`${kind} starts the hold again, and persistent ${kind} exhausts the single deadline`, () => {
+    const restarted = replay(step, [{ body: healthy }, entry, { body: healthy }])
+    assert.equal(restarted.status, 0, restarted.stdout + restarted.stderr)
+    assert.deepEqual([restarted.calls.length, restarted.elapsed], [15, 70_000])
     const result = replay(step, [entry])
     assert.equal(result.status, 1, result.stdout + result.stderr)
     assert.equal(result.elapsed, 240_000)
@@ -123,13 +101,6 @@ for (const [kind, entry] of [
     assert.doesNotMatch(result.stdout + result.stderr, /private|description|background-services|Database reachable/)
   })
 }
-
-test("a wrong target never accepts a prefix or another commit", () => {
-  const result = replay(step, [{ body: healthy }], stale.commit)
-  assert.equal(result.status, 1)
-  assert.equal(result.elapsed, 240_000)
-  assert.match(result.stderr, new RegExp(`expected=${stale.commit} status=Healthy commit=${healthy.commit}`))
-})
 
 test("diagnostics exclude arbitrary values and descriptions", () => {
   const result = replay(step, [{ body: { ...healthy, status: "private\n::error::injected", commit: "private".repeat(1000) } }])

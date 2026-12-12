@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pollUntil } from '../../tools/poll-until.mjs'
 
 export const checkName = 'stripe-webhook-version'
 
@@ -30,11 +31,11 @@ function describe(error) {
   return `${error?.message ?? error}${cause}`
 }
 
-export async function readHealth(baseUrl, fetchImpl = fetch) {
+export async function readHealth(baseUrl, fetchImpl = fetch, timeoutMs = 30_000) {
   const url = `${baseUrl}/health/stripe`
   let response
   try {
-    response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000), redirect: 'error' })
+    response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' })
   } catch (error) {
     throw new Error(`${url}: ${describe(error)}`)
   }
@@ -54,10 +55,10 @@ export async function readHealth(baseUrl, fetchImpl = fetch) {
  * endpointUrl reads from its Stripe account. Production before a deploy reads its endpoints from the build that runs now.
  * That build can predate /health/stripe after a rollback, so a missing route on another URL only warns.
  */
-export async function verify(libraryUrl, endpointUrl, sha, fetchImpl = fetch) {
-  const library = await readHealth(libraryUrl, fetchImpl)
-  if (library.missing) throw new Error(`${library.url} is missing; the released build must serve it`)
-  if (library.body?.commit !== sha) throw new Error(`${library.url} serves commit ${library.body?.commit}, not ${sha}`)
+export async function verify(libraryUrl, endpointUrl, sha, fetchImpl = fetch, poll) {
+  const polled = await pollUntil(timeout => readHealth(libraryUrl, fetchImpl, timeout), health => health.body?.commit === sha, poll)
+  const library = polled.last
+  if (!polled.matched) throw new Error(`${polled.error?.message ?? (library.missing ? `${library.url} is missing; the released build must serve it` : `${library.url} serves commit ${library.body?.commit}, not ${sha}`)} (attempts=${polled.attempts} elapsed=${polled.elapsed}s)`)
   const libraryVersion = stripeCheck(library.body, library.url).data?.libraryApiVersion
   if (typeof libraryVersion !== 'string' || !libraryVersion) throw new Error(`${library.url} reports no libraryApiVersion`)
 
@@ -85,12 +86,12 @@ export function printable(text) {
 }
 
 /** The one log line of a run, as a GitHub workflow command when it is a warning or an error. */
-export async function outcome(libraryUrl, endpointUrl, sha, fetchImpl = fetch) {
+export async function outcome(libraryUrl, endpointUrl, sha, fetchImpl = fetch, poll) {
   try {
     if (!libraryUrl || !endpointUrl || !/^[a-f0-9]{40}$/.test(sha ?? '')) {
       throw new Error('Usage: COMMIT_SHA=<sha> stripe-webhook-version.mjs <library-base-url> <endpoint-base-url>')
     }
-    const result = await verify(libraryUrl, endpointUrl, sha, fetchImpl)
+    const result = await verify(libraryUrl, endpointUrl, sha, fetchImpl, poll)
     return { failed: false, line: result.warning ? `::warning::${printable(result.warning)}` : printable(result.message) }
   } catch (error) {
     return { failed: true, line: `::error::${printable(error.message)}` }
