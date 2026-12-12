@@ -53,6 +53,9 @@ public class MigrationLockGateTests
     [InlineData("SET LOCAL lock_timeout = '0s'; ALTER TABLE \"Users\" DROP COLUMN \"Old\";", false, false)]
     [InlineData("SET LOCAL lock_timeout = '5s'; ALTER TABLE \"Users\" ALTER COLUMN \"Name\" TYPE varchar(30);", false, false)]
     [InlineData("SET LOCAL lock_timeout = '5s'; ALTER TABLE \"Habits\" ADD CONSTRAINT \"FK\" FOREIGN KEY (\"UserId\") REFERENCES \"Users\" (\"Id\");", false, false)]
+    [InlineData("CREATE TRIGGER t BEFORE INSERT OR UPDATE ON \"Users\" FOR EACH ROW EXECUTE FUNCTION f();", false, false)]
+    [InlineData("SET LOCAL lock_timeout = '5s'; CREATE TRIGGER t BEFORE INSERT OR UPDATE ON \"Users\" FOR EACH ROW EXECUTE FUNCTION f();", false, true)]
+    [InlineData("SET LOCAL lock_timeout = '5s'; UPDATE \"Users\" SET \"Name\" = 'a';", false, false)]
     public void RawSqlRules(string sql, bool suppressed, bool accepted)
         => MigrationLockGate.Check(Id, [Sql(sql, suppressed)], Policy).Any().Should().Be(!accepted);
 

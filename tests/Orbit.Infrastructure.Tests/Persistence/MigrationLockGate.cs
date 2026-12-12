@@ -92,7 +92,8 @@ internal sealed class MigrationLockGate(string id, MigrationLockPolicy policy)
             if (Matches(raw, @"^SET\s+(?:LOCAL\s+|SESSION\s+)?lock_timeout\s*(?:=|TO)\s*'literal'$")) SetTimeout(sql.Sql);
             if (Matches(raw, @"\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\b"))
                 Index(raw, Matches(raw, @"\bINDEX\s+CONCURRENTLY\b"), sql.SuppressTransaction);
-            if (Matches(raw, @"\b(?:UPDATE|DELETE\s+FROM)\b")) InspectBatch(sql, statements);
+            var boundedTrigger = lockTimeout && Matches(raw, @"^CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\b");
+            if (!boundedTrigger && Matches(raw, @"\b(?:UPDATE|DELETE\s+FROM)\b")) InspectBatch(sql, statements);
             if (Matches(raw, @"^ALTER\s+TABLE\b"))
             {
                 if (Matches(raw, @"\b(?:NOT\s+VALID|VALIDATE\s+CONSTRAINT)\b") && !sql.SuppressTransaction)
