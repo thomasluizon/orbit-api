@@ -38,7 +38,7 @@ public class ActiveHabitsSection : IPromptSection
                 ? "Use this index only to resolve tool arguments and duplicates. Call the appropriate read before answering; the index alone does not ground names, counts or dates."
                 : "Use this index to resolve tool arguments and duplicate checks. Call query_habits before making factual claims in your reply; the index alone does not ground names, counts, or dates.");
         }
-        sb.AppendLine("Repeated identical habits are marked (n of N) - each is a separate, individually-tracked entry. n is its place in the app list from the top: the first two are 1 of N and 2 of N, and the last two are N-1 of N and N of N. When listing, output every numbered instance; never merge them into one.");
+        sb.AppendLine("Repeated identical habits are marked (n of N) - each is a separate, individually-tracked entry. n is its place among them in the app list, from the top: the first two are 1 of N and 2 of N, and the last two are N-1 of N and N of N. When listing, output every numbered instance; never merge them into one.");
         if (context.UserToday.HasValue)
         {
             sb.AppendLine("TODAY and OVERDUE labels help resolve tool arguments. Fetch current-turn tool results before answering schedule questions, and preserve the returned entries and counts.");
