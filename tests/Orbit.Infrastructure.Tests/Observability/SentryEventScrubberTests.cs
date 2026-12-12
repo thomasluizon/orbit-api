@@ -83,6 +83,7 @@ public class SentryEventScrubberTests
     [InlineData(HttpStatusCode.BadGateway)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.GatewayTimeout)]
+    [InlineData((HttpStatusCode)520)]
     public void Scrub_ReturnsNull_WhenAiProviderStatusIsTransient(HttpStatusCode status)
     {
         HttpRetryPolicy.IsTransient(status).Should().BeTrue();
