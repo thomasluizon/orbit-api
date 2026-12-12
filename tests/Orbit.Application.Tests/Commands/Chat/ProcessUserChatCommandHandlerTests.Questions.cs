@@ -48,6 +48,29 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task QuestionAnswer_YesNo_StoresReadableLinesAndSendsTheStructuredAnswerToTheModel()
+    {
+        SetupUserAndPayGate();
+        EnableRecording();
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var block = IssuedAiBlock.Create(UserId, new("question", "", [], [], Questions:
+            [new("ready", "yesNo", "Ready?")]));
+        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+        _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(true);
+        SetupAiResponse(new AiResponse { TextMessage = "Great." });
+
+        var result = await CreateHandler().Handle(new(UserId, "My answer",
+            BlockAnswer: new(block.Id, [], Answers: [new("ready", Boolean: true)]),
+            ClientContext: new(SupportsMessageAllowance: true, Locale: "en")), default);
+
+        result.IsSuccess.Should().BeTrue();
+        _ = _conversationRecorder.Received(1).RecordAsync(Arg.Is<ConversationTurnCapture>(turn => turn.UserContent == "Ready?\nYes"));
+        await _aiIntentService.Received(1).SendWithToolsAsync(Arg.Is<AiToolRequest>(request =>
+                request.UserMessage.StartsWith("{\"form\":\"question\"") && request.UserMessage.Contains("\"boolean\":true")),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
+    }
+
     private static bool ModelReceivesQuestionAndAnswer(string message, string prompt, string distress)
     {
         using var data = JsonDocument.Parse(message);

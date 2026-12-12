@@ -24,6 +24,9 @@ internal static class AiQuestionAnswerText
         return string.Join("\n\n", blocks);
     }
 
+    public static bool IsStoredAnswer(ConversationDisplayTurn turn) =>
+        turn.Role == "user" && turn.Content?.StartsWith(LegacyPrefix, StringComparison.Ordinal) == true;
+
     /// <summary>Returns the plain lines for a message that an older version stored as the question JSON, and any other content unchanged.</summary>
     public static string? ReadStored(string? content, string? locale)
     {
