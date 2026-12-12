@@ -74,7 +74,7 @@ public sealed partial class AiProactiveCheckinMessageService(
     {
         var context = new
         {
-            facts.HabitTitles,
+            HabitTitles = facts.Trigger == ProactiveTrigger.WeeklyReview ? [] : facts.HabitTitles,
             facts.HabitCount,
             facts.CurrentStreak,
             facts.HasEstablishedStreak,

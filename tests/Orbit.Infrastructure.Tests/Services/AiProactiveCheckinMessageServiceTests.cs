@@ -806,6 +806,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         message.ActionPrompt.Should().Be(expectedPrompt);
     }
 
+    [Fact]
+    public void BuildPrompt_WithholdsTheWeeklyHighlightTitlesUntilThePromptExplainsThem() =>
+        AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.WeeklyReview, ["Marimba"],
+            TotalCompletions: 3, TotalScheduled: 7, WeekHabits: [new(3, 7, 7)]), "en").Should().NotContain("Marimba");
+
     [Theory]
     [InlineData("en", "Get back to a habit")]
     [InlineData("pt-BR", "Retomar um hábito")]

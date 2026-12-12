@@ -374,29 +374,109 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         HabitScheduleService.IsHabitDueOnDate(habit, date, weekStartDay)
         && (habit.Schedule != HabitSchedule.Flexible || HabitScheduleService.IsFlexibleHabitDueOnDate(habit, date, habit.Logs, weekStartDay));
 
+    private sealed class WeekTally(string title)
+    {
+        public string Title { get; } = title;
+        public int Done, Scheduled, PreviousDone;
+        public double Rate => Scheduled == 0 ? 0 : (double)Done / Scheduled;
+    }
+
     private static ProactiveFacts? WeeklyFacts(List<Habit> allHabits, User user, DateOnly today, TimeZoneInfo timeZone)
     {
         var yesterday = today.AddDays(-1);
         if ((int)today.DayOfWeek != user.WeekStartDay) return null;
         var from = today.AddDays(-ProactiveRules.WeekDays);
+        var previousFrom = from.AddDays(-ProactiveRules.WeekDays);
+        var byId = allHabits.ToDictionary(h => h.Id);
         var scheduledByDate = allHabits.Where(h => !h.IsBadHabit)
-            .SelectMany(h => HabitScheduleService.GetHistoricalScheduledDates(h, from, yesterday, timeZone, user.WeekStartDay)
+            .SelectMany(h => HabitScheduleService.GetHistoricalScheduledDates(h, previousFrom, yesterday, timeZone, user.WeekStartDay)
                 .Select(date => (Date: date, Habit: h)))
             .ToLookup(x => x.Date, x => x.Habit);
         var scheduled = 0;
         var completions = 0;
-        for (var date = from; date <= yesterday; date = date.AddDays(1))
+        var previous = 0;
+        var groups = new Dictionary<Guid, WeekTally>();
+        var targeted = new Dictionary<Habit, (int Days, int Done, int PreviousDays, int PreviousDone)>();
+        WeekTally TallyOf(Habit habit) =>
+            groups.TryGetValue(habit.Id, out var tally) ? tally : groups[habit.Id] = new(habit.Title);
+        for (var date = previousFrom; date <= yesterday; date = date.AddDays(1))
         {
-            var leaves = Leaves(scheduledByDate[date].ToList());
-            scheduled += leaves.Count;
-            completions += leaves.Sum(h => h.Logs.Count(l => l.Date == date && l.Value > 0));
+            var current = date >= from;
+            var leaves = Leaves(scheduledByDate[date].ToList()).Where(h => !HasLongerTarget(h)).ToList();
+            foreach (var leaf in leaves.Where(HasWeeklyTarget))
+            {
+                var count = targeted.GetValueOrDefault(leaf);
+                var done = leaf.Logs.Any(l => l.Date == date && l.Value > 0) ? 1 : 0;
+                targeted[leaf] = current
+                    ? (count.Days + 1, count.Done + done, count.PreviousDays, count.PreviousDone)
+                    : (count.Days, count.Done, count.PreviousDays + 1, count.PreviousDone + done);
+            }
+            foreach (var group in leaves.Where(h => !HasWeeklyTarget(h)).GroupBy(h => RootOf(h, byId)))
+            {
+                var done = group.Count(leaf => leaf.Logs.Any(l => l.Date == date && l.Value > 0));
+                var fullDay = done == group.Count() ? 1 : 0;
+                var tally = TallyOf(group.Key);
+                if (current)
+                {
+                    scheduled += group.Count();
+                    completions += done;
+                    tally.Scheduled++;
+                    tally.Done += fullDay;
+                }
+                else
+                {
+                    previous += done;
+                    tally.PreviousDone += fullDay;
+                }
+            }
         }
+        foreach (var (habit, count) in targeted)
+        {
+            var target = habit.FrequencyQuantity ?? 1;
+            var expected = Math.Min(count.Days, target);
+            var done = Math.Min(count.Done, expected);
+            var previousDone = Math.Min(count.PreviousDone, Math.Min(count.PreviousDays, target));
+            scheduled += expected;
+            completions += done;
+            previous += previousDone;
+            var tally = TallyOf(habit);
+            tally.Scheduled += expected;
+            tally.Done += done;
+            tally.PreviousDone += previousDone;
+        }
+        if (scheduled == 0) return null;
         var slips = allHabits.Where(h => h.IsBadHabit).SelectMany(h => h.Logs)
             .Count(l => l.Value > 0 && l.Date >= from && l.Date <= yesterday);
-        if (scheduled > 0)
-            return new(ProactiveTrigger.WeeklyReview, [], PeriodFrom: from, PeriodTo: yesterday,
-                TotalCompletions: completions, TotalScheduled: scheduled, BadHabitSlips: slips);
-        return null;
+        var picked = Highlights(groups.OrderBy(g => g.Key)
+            .Where(g => byId[g.Key] is { IsDeleted: false, IsCompleted: false }).Select(g => g.Value));
+        return new(ProactiveTrigger.WeeklyReview, picked.Select(t => t.Title).ToList(), PeriodFrom: from, PeriodTo: yesterday,
+            TotalCompletions: completions, TotalScheduled: scheduled, BadHabitSlips: slips, PreviousCompletions: previous,
+            WeekHabits: picked.Select(t => new HabitWeek(t.Done, t.Scheduled, t.PreviousDone)).ToList());
+    }
+
+    private static bool HasWeeklyTarget(Habit habit) =>
+        habit is { Schedule: HabitSchedule.Flexible, FrequencyUnit: FrequencyUnit.Week };
+
+    private static bool HasLongerTarget(Habit habit) =>
+        habit is { Schedule: HabitSchedule.Flexible, FrequencyUnit: FrequencyUnit.Month or FrequencyUnit.Year };
+
+    private static Habit RootOf(Habit habit, Dictionary<Guid, Habit> byId)
+    {
+        for (var depth = 0; depth < byId.Count && habit.ParentHabitId is { } parent && byId.TryGetValue(parent, out var up); depth++)
+            habit = up;
+        return habit;
+    }
+
+    private static List<WeekTally> Highlights(IEnumerable<WeekTally> groups)
+    {
+        var named = groups.Where(t => t.Scheduled > 0 && !string.IsNullOrWhiteSpace(t.Title) && !t.Title.Any(char.IsControl)).ToList();
+        var strongest = named.Where(t => t.Done > 0).OrderByDescending(t => t.Rate).ThenByDescending(t => t.Done)
+            .ThenBy(t => t.Title, StringComparer.Ordinal).FirstOrDefault();
+        var slipped = named.Where(t => t.PreviousDone > t.Done).OrderByDescending(t => t.PreviousDone - t.Done)
+            .ThenBy(t => t.Title, StringComparer.Ordinal).FirstOrDefault();
+        var gained = named.Where(t => t.Done > t.PreviousDone).OrderByDescending(t => t.Done - t.PreviousDone)
+            .ThenBy(t => t.Title, StringComparer.Ordinal).FirstOrDefault();
+        return new[] { strongest, slipped, gained }.OfType<WeekTally>().Distinct().ToList();
     }
 
     private static bool CalendarAllowed(Batch batch, User user) =>
