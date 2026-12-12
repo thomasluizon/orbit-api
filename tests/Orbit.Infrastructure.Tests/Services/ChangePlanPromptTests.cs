@@ -14,7 +14,7 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
     /// The cap of the short static prompt in <c>o200k_base</c> tokens, set from the measured prompt with headroom. The
     /// composition form is the longer of the two forms.
     /// </summary>
-    private const int ShortPromptTokenCap = 4_600;
+    private const int ShortPromptTokenCap = 4_900;
 
     private static string ShortPrompt(SystemPromptBuilder builder, PromptBuildRequest request) =>
         builder.BuildStatic(request with { ChangePlan = true });
@@ -53,8 +53,13 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
         prompt.Should().ContainAll(
             "A read request never needs a question.",
             "A new habit with a title and a schedule never needs a question.",
-            "write the changes at once from that answer. Never show the same question again.",
+            "the answer settles that question only. Write at once every change that the first request of the conversation asks",
+            "Never show the same question again, and never ask a yes or no question to confirm what the person already said.",
             "needs one change for each action in the same list",
+            "The records of one action never appear in the change of the other action.",
+            "Records that share one title fit equally.",
+            "Never write a change for every record that shares the title.",
+            "A clear request needs no yes or no question: the preview is the confirmation.",
             "keep its field out of suggested_fields");
     }
 
