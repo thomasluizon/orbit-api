@@ -868,10 +868,41 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         text.Length.Should().Be(ProactiveRules.MaxTextLength);
     }
 
+    private static ProactiveFacts WeekWithHabits() => Weekly() with { WeekHabits = [new(6, 7, 3), new(2, 5, 4)] };
+
     [Fact]
-    public void BuildPrompt_WithholdsTheWeeklyHighlightTitlesUntilThePromptExplainsThem() =>
-        AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.WeeklyReview, ["Marimba"],
-            TotalCompletions: 3, TotalScheduled: 7, WeekHabits: [new(3, 7, 7)]), "en").Should().NotContain("Marimba");
+    public void BuildPrompt_GivesTheWeeklyHighlightsAndTheWeekBeforeToTheModel()
+    {
+        var prompt = AiProactiveCheckinMessageService.BuildPrompt(WeekWithHabits(), "en");
+
+        prompt.Should().Contain("Water").And.Contain("\"PreviousCompletions\":9")
+            .And.Contain("\"WeekHabits\":[{\"Done\":6,\"Scheduled\":7,\"PreviousDone\":3}");
+        prompt.Should().Contain("the numbers are days").And.Contain("Use only those numbers");
+    }
+
+    [Fact]
+    public async Task WeeklyModelLine_MayUseTheHabitNumbersAndTheDaysOfThePeriod()
+    {
+        var facts = WeekWithHabits();
+        const string text = "De 7 a 13 de outubro, {{habit:0|sua água}} fechou 6 de 7 dias, contra 3 antes.";
+
+        var result = await Service(null, Line(text, facts)).GenerateAsync(facts, "pt-BR", [], default);
+
+        result.Text.Should().Be("De 7 a 13 de outubro, sua água fechou 6 de 7 dias, contra 3 antes.");
+    }
+
+    [Theory]
+    [InlineData("Em 14 de outubro, {{habit:0|sua água}} fechou 6 de 7 dias.")]
+    [InlineData("{{habit:0|Sua água}} fechou 17 de 7 dias.")]
+    [InlineData("{{habit:0|Sua água}} fechou 6 de 7 dias, contra 15 antes.")]
+    public async Task WeeklyModelLine_RefusesADayOutsideThePeriodAndAnInventedCount(string text)
+    {
+        var facts = WeekWithHabits();
+
+        var result = await Service(null, Line(text, facts)).GenerateAsync(facts, "pt-BR", [], default);
+
+        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "pt-BR"));
+    }
 
     [Theory]
     [InlineData("en", "Get back to a habit")]
