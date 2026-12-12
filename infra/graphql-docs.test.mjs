@@ -64,6 +64,8 @@ test('a fence is found in a list, in a quote and with tildes', () => {
     bad.replace(/^/gm, '> '),
     bad.replaceAll('```', '~~~~'),
     `- ${bad.replace(/\n/g, '\n  ')}`,
+    `- > ${bad.replace(/\n/g, '\n  > ')}`,
+    `- - ${bad.replace(/\n/g, '\n    ')}`,
   ]
   for (const form of forms) assert.deepEqual(check(form), unrecorded('filter field', 'userAgent_nequal'))
 })

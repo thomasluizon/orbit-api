@@ -1,6 +1,6 @@
 import { Kind, parse, print, visit } from 'graphql'
 
-const fenceOpener = /^([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)(`{3,}|~{3,})[ \t]*(?:graphql|gql)\b/i
+const fenceOpener = /^((?:[ \t]*(?:>|(?:[-*+]|\d+[.)])(?=[ \t])))*[ \t]*)(`{3,}|~{3,})[ \t]*(?:graphql|gql)\b/i
 const quoteMarkers = /^(?:[ \t]*>[ \t]?)+/
 const logicalOperators = ['AND', 'OR']
 const uncheckedNodes = { FragmentSpread: 'fragment', InlineFragment: 'fragment', FragmentDefinition: 'fragment', Directive: 'directive' }
