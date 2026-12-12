@@ -1,9 +1,10 @@
 using System.Text.Json;
 using FluentAssertions;
+using FluentValidation;
 using MediatR;
 using NSubstitute;
-using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Calendar.Queries;
+using Orbit.Application.Calendar.Services;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -12,15 +13,17 @@ using Orbit.Application.Notifications.Queries;
 using Orbit.Application.Profile.Commands;
 using Orbit.Application.Profile.Queries;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
 public sealed class ProfileNotificationCalendarToolTests : IDisposable
 {
-    private readonly ProfileToolPipeline app = new();
+    private readonly ChatToolPipeline app = new();
     private IMediator Mediator => app.Mediator;
     private Guid UserId => app.User.Id;
+    private const string Device = "https://fcm.googleapis.com/fcm/send/device";
 
     public void Dispose() => app.Dispose();
 
@@ -290,34 +293,32 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task GetNotificationsTool_ReturnsSuccessPayload()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GetNotificationsResponse([], 0)));
-        var tool = new GetNotificationsTool(mediator);
+        var notification = Notification.Create(UserId, "Title", "Body");
+        app.Notifications.Add(notification);
+        var tool = new GetNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        var response = result.Payload.Should().BeOfType<GetNotificationsResponse>().Subject;
+        response.Items.Should().ContainSingle().Which.Title.Should().Be("Title");
+        response.UnreadCount.Should().Be(1);
     }
 
     [Fact]
-    public async Task GetNotificationsTool_ReturnsFailure()
+    public async Task GetNotificationsTool_RejectsAnEmptyUserId()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<GetNotificationsResponse>("notifications_failed"));
-        var tool = new GetNotificationsTool(mediator);
+        var tool = new GetNotificationsTool(Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var act = () => tool.ExecuteAsync(Parse("{}"), Guid.Empty, CancellationToken.None);
 
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be("notifications_failed");
+        await act.Should().ThrowAsync<ValidationException>();
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_RequiresAction()
     {
-        var tool = new UpdateNotificationsTool(Substitute.For<IMediator>());
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
@@ -328,7 +329,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task UpdateNotificationsTool_RejectsInvalidNotificationId()
     {
-        var tool = new UpdateNotificationsTool(Substitute.For<IMediator>());
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"mark_read","notification_id":"bad"}"""), UserId, CancellationToken.None);
 
@@ -339,11 +340,10 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task UpdateNotificationsTool_MarksNotificationRead()
     {
-        var notificationId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<MarkNotificationReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateNotificationsTool(mediator);
+        var notification = Notification.Create(UserId, "Title", "Body");
+        app.Notifications.Add(notification);
+        var notificationId = notification.Id;
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse($$"""{"action":"mark_read","notification_id":"{{notificationId}}"}"""),
@@ -353,26 +353,28 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
         result.Success.Should().BeTrue();
         result.EntityId.Should().Be(notificationId.ToString());
         result.EntityName.Should().Be("Marked notification as read");
+        notification.IsRead.Should().BeTrue();
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_MarksAllNotificationsRead()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<MarkAllNotificationsReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(0));
-        var tool = new UpdateNotificationsTool(mediator);
+        var notification = Notification.Create(UserId, "Title", "Body");
+        app.Notifications.Add(notification);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"mark_all_read"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Marked all notifications as read");
+        notification.IsRead.Should().BeTrue();
+        JsonSerializer.Serialize(result.Payload).Should().Contain("\"markedCount\":1");
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_RequiresSubscriptionFields()
     {
-        var tool = new UpdateNotificationsTool(Substitute.For<IMediator>());
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"subscribe_push","endpoint":"https://push"}"""), UserId, CancellationToken.None);
 
@@ -383,53 +385,46 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task UpdateNotificationsTool_SubscribesPush()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateNotificationsTool(mediator);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(
-            Parse("""{"action":"subscribe_push","endpoint":"https://push","p256dh":"key","auth":"secret"}"""),
+            Parse("""{"action":"subscribe_push","endpoint":"https://fcm.googleapis.com/fcm/send/device","p256dh":"key","auth":"secret"}"""),
             UserId,
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Push subscription registered");
+        app.PushSubscriptions.Should().ContainSingle().Which.UserId.Should().Be(UserId);
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_UnsubscribesPush()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateNotificationsTool(mediator);
+        app.PushSubscriptions.Add(PushSubscription.Create(UserId, Device, "key", "secret").Value);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(
-            Parse("""{"action":"unsubscribe_push","endpoint":"https://push"}"""),
+            Parse($$"""{"action":"unsubscribe_push","endpoint":"{{Device}}"}"""),
             UserId,
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Push subscription removed");
+        app.PushSubscriptions.Should().BeEmpty();
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_UnsubscribePushWithDeviceKeysDefaultsToOwnerOnly()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateNotificationsTool(mediator);
+        app.PushSubscriptions.Add(PushSubscription.Create(Guid.NewGuid(), Device, "key", "secret").Value);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         await tool.ExecuteAsync(
-            Parse("""{"action":"unsubscribe_push","endpoint":"https://push","p256dh":"key","auth":"secret"}"""),
+            Parse($$"""{"action":"unsubscribe_push","endpoint":"{{Device}}","p256dh":"key","auth":"secret"}"""),
             UserId,
             CancellationToken.None);
 
-        await mediator.Received(1).Send(
-            Arg.Is<UnsubscribePushCommand>(c => c.P256dh == "key" && c.Auth == "secret" && !c.ReleaseOtherAccount),
-            Arg.Any<CancellationToken>());
+        app.PushSubscriptions.Should().ContainSingle();
         using var schema = JsonDocument.Parse(JsonSerializer.Serialize(tool.GetParameterSchema()));
         schema.RootElement.GetProperty("properties").GetProperty("release_other_account")
             .GetProperty("type").EnumerateArray().Select(type => type.GetString()).Should().BeEquivalentTo("boolean", "null");
@@ -440,25 +435,21 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task UpdateNotificationsTool_UnsubscribePushForwardsExplicitCrossAccountReleaseAndDeviceKeys()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new UpdateNotificationsTool(mediator);
+        app.PushSubscriptions.Add(PushSubscription.Create(Guid.NewGuid(), Device, "key", "secret").Value);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         await tool.ExecuteAsync(
-            Parse("""{"action":"unsubscribe_push","endpoint":"https://push","p256dh":"key","auth":"secret","release_other_account":true}"""),
+            Parse($$"""{"action":"unsubscribe_push","endpoint":"{{Device}}","p256dh":"key","auth":"secret","release_other_account":true}"""),
             UserId,
             CancellationToken.None);
 
-        await mediator.Received(1).Send(
-            Arg.Is<UnsubscribePushCommand>(c => c.UserId == UserId && c.Endpoint == "https://push" && c.P256dh == "key" && c.Auth == "secret" && c.ReleaseOtherAccount),
-            Arg.Any<CancellationToken>());
+        app.PushSubscriptions.Should().BeEmpty();
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_RequiresEndpointForUnsubscribe()
     {
-        var tool = new UpdateNotificationsTool(Substitute.For<IMediator>());
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unsubscribe_push"}"""), UserId, CancellationToken.None);
 
@@ -469,35 +460,32 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task UpdateNotificationsTool_HandlesTestPushFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<TestPushNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<TestPushNotificationResponse>("push_failed"));
-        var tool = new UpdateNotificationsTool(mediator);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"test_push"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("push_failed");
+        result.Error.Should().Be(ErrorMessages.NoPushSubscriptions.Message);
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_ReturnsTestPushSuccess()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<TestPushNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new TestPushNotificationResponse(2, "sent")));
-        var tool = new UpdateNotificationsTool(mediator);
+        app.PushSubscriptions.Add(PushSubscription.Create(UserId, Device, "key", "secret").Value);
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"test_push"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Test push requested");
+        result.Payload.Should().BeOfType<TestPushNotificationResponse>().Which.SubscriptionCount.Should().Be(1);
+        await app.Push.ReceivedWithAnyArgs(1).SendToUserAsync(default, default!, default!, default, default);
     }
 
     [Fact]
     public async Task UpdateNotificationsTool_ReturnsFailureForUnsupportedAction()
     {
-        var tool = new UpdateNotificationsTool(Substitute.For<IMediator>());
+        var tool = new UpdateNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
 
@@ -508,7 +496,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task DeleteNotificationsTool_RequiresAction()
     {
-        var tool = new DeleteNotificationsTool(Substitute.For<IMediator>());
+        var tool = new DeleteNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
@@ -519,25 +507,25 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task DeleteNotificationsTool_DeletesAll()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DeleteAllNotificationsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new DeleteNotificationsTool(mediator);
+        var notification = Notification.Create(UserId, "Title", "Body");
+        app.Notifications.Add(notification);
+        var tool = new DeleteNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"delete_all"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Deleted all notifications");
+        notification.IsDeleted.Should().BeTrue();
     }
 
     [Fact]
     public async Task DeleteNotificationsTool_DeletesOne()
     {
-        var notificationId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new DeleteNotificationsTool(mediator);
+        var notification = Notification.Create(UserId, "Title", "Body");
+        var kept = Notification.Create(UserId, "Kept", "Body");
+        app.Notifications.AddRange([notification, kept]);
+        var notificationId = notification.Id;
+        var tool = new DeleteNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse($$"""{"action":"delete_one","notification_id":"{{notificationId}}"}"""),
@@ -547,12 +535,14 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
         result.Success.Should().BeTrue();
         result.EntityId.Should().Be(notificationId.ToString());
         result.EntityName.Should().Be("Deleted notification");
+        notification.IsDeleted.Should().BeTrue();
+        kept.IsDeleted.Should().BeFalse();
     }
 
     [Fact]
     public async Task DeleteNotificationsTool_RejectsInvalidNotificationId()
     {
-        var tool = new DeleteNotificationsTool(Substitute.For<IMediator>());
+        var tool = new DeleteNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"delete_one","notification_id":"bad"}"""), UserId, CancellationToken.None);
 
@@ -563,7 +553,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task DeleteNotificationsTool_ReturnsFailureForUnsupportedAction()
     {
-        var tool = new DeleteNotificationsTool(Substitute.For<IMediator>());
+        var tool = new DeleteNotificationsTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
 
@@ -574,75 +564,59 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task GetCalendarOverviewTool_ReturnsOverview()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetCalendarEventsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<CalendarEventItem>()));
-        mediator.Send(Arg.Any<GetCalendarAutoSyncStateQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CalendarAutoSyncStateResponse(true, GoogleCalendarAutoSyncStatus.Idle, null, true)));
-        mediator.Send(Arg.Any<GetCalendarSyncSuggestionsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<CalendarSyncSuggestionItem>()));
-        mediator.Send(Arg.Any<GetUserCalendarsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<UserCalendarItem>()));
-        var tool = new GetCalendarOverviewTool(mediator);
+        app.Calendar.FetchAsync(default!, default, default, default, default).ReturnsForAnyArgs(
+            new List<CalendarEventItem> { new("event-1", "Standup", null, "2026-05-02", null, null, false, null, []) });
+        var tool = new GetCalendarOverviewTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        var overview = result.Payload.Should().BeOfType<CalendarOverviewPayload>().Subject;
+        overview.Events.Should().ContainSingle().Which.Title.Should().Be("Standup");
+        overview.Calendars.Should().ContainSingle().Which.Id.Should().Be("primary");
+        overview.AutoSyncState.Should().NotBeNull();
     }
 
     [Fact]
     public async Task GetCalendarOverviewTool_StopsOnEventsFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetCalendarEventsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<List<CalendarEventItem>>("events_failed"));
-        var tool = new GetCalendarOverviewTool(mediator);
+        app.Calendar.FetchAsync(default!, default, default, default, default).ReturnsForAnyArgs<List<CalendarEventItem>>(
+            _ => throw new CalendarProviderException(CalendarFetchErrorKind.Transient, null, "events", new HttpRequestException()));
+        var tool = new GetCalendarOverviewTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("events_failed");
+        result.Error.Should().Be(ErrorMessages.CalendarFetchFailed.Message);
+        await app.Calendar.DidNotReceiveWithAnyArgs().ListCalendarsAsync(default!, default);
     }
 
     [Fact]
     public async Task GetCalendarOverviewTool_StopsOnAutoSyncFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetCalendarEventsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<CalendarEventItem>()));
-        mediator.Send(Arg.Any<GetCalendarAutoSyncStateQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<CalendarAutoSyncStateResponse>("auto_sync_failed"));
-        var tool = new GetCalendarOverviewTool(mediator);
+        var tool = new GetCalendarOverviewTool(Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("""{"include_events":false}"""), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("auto_sync_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Fact]
     public async Task GetCalendarOverviewTool_StopsOnSuggestionsFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetCalendarEventsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<CalendarEventItem>()));
-        mediator.Send(Arg.Any<GetCalendarAutoSyncStateQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CalendarAutoSyncStateResponse(true, GoogleCalendarAutoSyncStatus.Idle, null, true)));
-        mediator.Send(Arg.Any<GetCalendarSyncSuggestionsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<List<CalendarSyncSuggestionItem>>("suggestions_failed"));
-        var tool = new GetCalendarOverviewTool(mediator);
+        var tool = new GetCalendarOverviewTool(Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("""{"include_events":false,"include_auto_sync_state":false,"include_calendars":false}"""), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("suggestions_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Fact]
     public async Task GetCalendarOverviewTool_SkipsQueriesWhenFlagsAreFalse()
     {
-        var mediator = Substitute.For<IMediator>();
-        var tool = new GetCalendarOverviewTool(mediator);
+        var tool = new GetCalendarOverviewTool(Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"include_events":false,"include_auto_sync_state":false,"include_suggestions":false,"include_calendars":false}"""),
@@ -650,13 +624,13 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        await mediator.DidNotReceiveWithAnyArgs().Send(default!, default);
+        app.Users.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
     public async Task ManageCalendarSyncTool_RequiresAction()
     {
-        var tool = new ManageCalendarSyncTool(Substitute.For<IMediator>());
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
@@ -667,7 +641,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task ManageCalendarSyncTool_RequiresEnabledForAutoSync()
     {
-        var tool = new ManageCalendarSyncTool(Substitute.For<IMediator>());
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_auto_sync"}"""), UserId, CancellationToken.None);
 
@@ -678,21 +652,20 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task ManageCalendarSyncTool_SetsAutoSync()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetCalendarAutoSyncCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new ManageCalendarSyncTool(mediator);
+        app.User.SetGoogleTokens("token", "refresh");
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"set_auto_sync","enabled":true}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Calendar auto-sync enabled");
+        app.User.GoogleCalendarAutoSyncEnabled.Should().BeTrue();
     }
 
     [Fact]
     public async Task ManageCalendarSyncTool_RejectsInvalidSuggestionId()
     {
-        var tool = new ManageCalendarSyncTool(Substitute.For<IMediator>());
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"dismiss_suggestion","suggestion_id":"bad"}"""), UserId, CancellationToken.None);
 
@@ -703,11 +676,10 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     [Fact]
     public async Task ManageCalendarSyncTool_DismissesSuggestion()
     {
-        var suggestionId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DismissCalendarSuggestionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new ManageCalendarSyncTool(mediator);
+        var suggestion = GoogleCalendarSyncSuggestion.Create(UserId, "event-1", "Standup", DateTime.UtcNow, "{}", DateTime.UtcNow);
+        app.Suggestions.Add(suggestion);
+        var suggestionId = suggestion.Id;
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse($$"""{"action":"dismiss_suggestion","suggestion_id":"{{suggestionId}}"}"""),
@@ -716,54 +688,51 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
 
         result.Success.Should().BeTrue();
         result.EntityId.Should().Be(suggestionId.ToString());
+        suggestion.DismissedAtUtc.Should().NotBeNull();
     }
 
     [Fact]
     public async Task ManageCalendarSyncTool_DismissesImport()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DismissCalendarImportCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new ManageCalendarSyncTool(mediator);
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"dismiss_import"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Dismissed calendar import prompt");
+        app.User.HasImportedCalendar.Should().BeTrue();
     }
 
     [Fact]
     public async Task ManageCalendarSyncTool_RunsSync()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<RunCalendarAutoSyncCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CalendarAutoSyncResult(1, 2, GoogleCalendarAutoSyncStatus.Idle)));
-        var tool = new ManageCalendarSyncTool(mediator);
+        app.User.SetGoogleTokens("token", "refresh", DateTime.UtcNow.AddHours(1));
+        app.User.EnableCalendarAutoSync();
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"run_sync"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Calendar sync requested");
+        app.User.GoogleCalendarLastSyncedAt.Should().NotBeNull();
     }
 
     [Fact]
     public async Task ManageCalendarSyncTool_HandlesRunSyncFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<RunCalendarAutoSyncCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<CalendarAutoSyncResult>("sync_failed"));
-        var tool = new ManageCalendarSyncTool(mediator);
+        app.User.StartTrial(DateTime.UtcNow.AddDays(-1));
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"run_sync"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("sync_failed");
+        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
     }
 
     [Fact]
     public async Task ManageCalendarSyncTool_ReturnsFailureForUnsupportedAction()
     {
-        var tool = new ManageCalendarSyncTool(Substitute.For<IMediator>());
+        var tool = new ManageCalendarSyncTool(Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
 
