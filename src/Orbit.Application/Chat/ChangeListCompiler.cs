@@ -54,8 +54,8 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 /// <summary>
 /// Compiles the typed change list of one model response as one unit, through the write tools and the executor that exist.
 /// All atomic changes form one change-set preview, each other change gets its own preview, and one response holds
-/// <see cref="MaxPreviews"/> previews at most. If one change fails, the list holds nothing and returns every error in
-/// one typed list.
+/// <see cref="MaxPreviews"/> previews at most. A record that a change deletes or edits takes no contradicting change.
+/// If one change fails, the list holds nothing and returns every error in one typed list.
 /// </summary>
 public sealed class ChangeListCompiler(AiToolRegistry registry)
 {
@@ -67,6 +67,22 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string TooManyPreviews = "too_many_previews";
     public const string MissingField = "missing_field";
     public const string InvalidArguments = "invalid_arguments";
+    public const string RecordInTwoChanges = "record_in_two_changes";
+
+    private static readonly HashSet<string> EditKinds = new(StringComparer.Ordinal)
+    {
+        "update_habit", "bulk_update_habits", "bulk_update_habit_emojis", "update_goal"
+    };
+
+    private sealed record HeldRecord(string ChangeId, string Kind, PendingOperationItem Item)
+    {
+        public bool Deletes => Item.Fields.Any(field => field.Field == "delete");
+
+        public bool DeletesOrEdits => Deletes || EditKinds.Contains(Kind);
+
+        public IEnumerable<string> EditedFields => Item.Fields.Select(field => field.Field)
+            .Where(field => field is not ("habit_id" or "goal_id"));
+    }
 
     /// <summary>
     /// Checks the list before any write runs. A change of an unknown kind and a change id that repeats are errors. A
@@ -98,13 +114,16 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
-    /// Decides the list after its writes ran: the error of each change that failed, and <c>too_many_previews</c> when the
-    /// previews of the list need more than <see cref="MaxPreviews"/> cards. Older previews do not count.
+    /// Decides the list after its writes ran: the error of each change that failed, then each record that two changes
+    /// contradict on, and <c>too_many_previews</c> when the previews of the list need more than
+    /// <see cref="MaxPreviews"/> cards. Older previews do not count.
     /// </summary>
-    private async Task<IReadOnlyList<ChangeError>> SettleAsync(Guid userId, IReadOnlyList<ChangeResult> results,
-        IPendingAgentOperationStore store, CancellationToken ct)
+    private async Task<IReadOnlyList<ChangeError>> SettleAsync(Guid userId, IReadOnlyList<AiToolCall> changes,
+        IReadOnlyList<ChangeResult> results, IPendingAgentOperationStore store, CancellationToken ct)
     {
         var errors = results.Where(result => result.Error is not null).Select(result => result.Error!).ToList();
+        if (errors.Count > 0) return errors;
+        errors.AddRange(SharedRecordErrors(changes, results));
         if (errors.Count > 0) return errors;
         var atomic = new List<ChangeResult>();
         var separate = new List<ChangeResult>();
@@ -124,6 +143,33 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
+    /// One error for each pair of changes that contradict on a record. The records come from the previews, so a change
+    /// that selects by filter is held too. A deleted record takes no other delete and no edit, and two edits do not set
+    /// the same field of one record. Two actions on one record, such as a rename and a skip, are no contradiction.
+    /// </summary>
+    private static IEnumerable<ChangeError> SharedRecordErrors(IReadOnlyList<AiToolCall> changes,
+        IReadOnlyList<ChangeResult> results)
+    {
+        var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
+        var held = results.SelectMany(result => (result.Preview?.Items ?? [])
+            .Where(item => item.EntityId is not null)
+            .Select(item => new HeldRecord(result.ChangeId, kinds[result.ChangeId], item)));
+        return held.GroupBy(entry => entry.Item.EntityId!.Value)
+            .SelectMany(record => record.SelectMany((later, index) => record.Take(index)
+                .Where(earlier => Contradict(earlier, later))
+                .Take(1)
+                .Select(earlier => (Later: later.ChangeId, Earlier: earlier.ChangeId, Record: record.Key))))
+            .GroupBy(clash => (clash.Later, clash.Earlier))
+            .Select(pair => new ChangeError(pair.Key.Later, "arguments", RecordInTwoChanges,
+                $"The change {pair.Key.Earlier} already holds these records. Keep each record in one of the two changes only.",
+                Candidates: [.. pair.Select(clash => clash.Record.ToString()).Distinct()]));
+    }
+
+    private static bool Contradict(HeldRecord first, HeldRecord second) =>
+        first.ChangeId != second.ChangeId && first.DeletesOrEdits && second.DeletesOrEdits
+        && (first.Deletes || second.Deletes || first.EditedFields.Intersect(second.EditedFields).Any());
+
+    /// <summary>
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
     /// write call of each change that can run. A list with an error holds nothing: <paramref name="withdraw"/> takes back what
     /// the list prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
@@ -135,7 +181,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     {
         var check = Check(changes, askRecords);
         var results = await dispatch(check.Runnable, ct);
-        var errors = check.Errors.Concat(await SettleAsync(userId, results, store, ct)).ToArray();
+        var errors = check.Errors.Concat(await SettleAsync(userId, check.Runnable, results, store, ct)).ToArray();
         if (errors.Length == 0)
             return new(results, [], check.Waiting);
         var prepared = ChangeListOutcome.Prepared(results);

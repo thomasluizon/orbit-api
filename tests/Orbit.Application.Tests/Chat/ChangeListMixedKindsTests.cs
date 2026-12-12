@@ -1,0 +1,92 @@
+using System.Text.Json;
+using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Tools;
+using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Chat;
+
+/// <summary>
+/// A change list with more than one kind holds each record in one change only (thomasluizon/orbit-tickets#2667).
+/// </summary>
+public sealed class ChangeListMixedKindsTests
+{
+    private static readonly Guid UserId = Guid.NewGuid();
+
+    private sealed class FakeTool(string name) : IAiTool
+    {
+        public string Name => name;
+        public string Description => name;
+        public object GetParameterSchema() => new { type = "object" };
+        public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) => Task.FromResult(new ToolResult(true));
+    }
+
+    private static readonly AiToolRegistry Registry = new([
+        new FakeTool("bulk_delete_habits"), new FakeTool("bulk_update_habits"), new FakeTool("update_habit"),
+        new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits")]);
+
+    private static ChangeResult Prepared(string changeId, string kind, string field, params Guid[] records) => new(changeId,
+        new PendingAgentOperation(Guid.NewGuid(), kind, kind, kind, AgentRiskClass.Low,
+            AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10),
+            Items: [.. records.Select(record => new PendingOperationItem(record.ToString(), record, "Water",
+                [new PendingOperationChange(record, "Water", field, null, null, "text")], "state"))]),
+        null);
+
+    private static Task<ChangeListOutcome> CompileAsync(params (string Kind, string Field, Guid[] Records)[] changes)
+    {
+        var proposed = changes.Select((change, index) =>
+            new ProposedChange("c" + index, change.Kind, JsonSerializer.SerializeToElement(new { }))).ToArray();
+        IReadOnlyList<ChangeResult> prepared = [.. changes.Select((change, index) =>
+            Prepared("c" + index, change.Kind, change.Field, change.Records))];
+        return new ChangeListCompiler(Registry).CompileAsync(UserId, proposed, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default);
+    }
+
+    [Theory]
+    [InlineData("bulk_delete_habits", "delete", "bulk_update_habits", "title")]
+    [InlineData("bulk_update_habits", "title", "bulk_delete_habits", "delete")]
+    [InlineData("bulk_delete_habits", "delete", "bulk_delete_habits", "delete")]
+    [InlineData("bulk_update_habits", "title", "update_habit", "title")]
+    public async Task ARecordInTwoContradictingChangesHoldsNothing(string firstKind, string firstField,
+        string secondKind, string secondField)
+    {
+        var shared = Guid.NewGuid();
+
+        var outcome = await CompileAsync((firstKind, firstField, new[] { Guid.NewGuid(), shared }),
+            (secondKind, secondField, new[] { shared }));
+
+        outcome.Previews.Should().BeEmpty();
+        var error = outcome.Errors.Should().ContainSingle().Subject;
+        error.Change.Should().Be("c1");
+        error.Code.Should().Be(ChangeListCompiler.RecordInTwoChanges);
+        error.Candidates.Should().Equal(shared.ToString());
+    }
+
+    [Theory]
+    [InlineData("update_habit", "title", "bulk_update_habits", "due_time")]
+    [InlineData("bulk_update_habits", "title", "bulk_skip_habits", "date")]
+    [InlineData("bulk_log_habits", "date", "bulk_skip_habits", "date")]
+    public async Task TwoActionsOnOneRecordThatDoNotContradictStayInTheList(string firstKind, string firstField,
+        string secondKind, string secondField)
+    {
+        var shared = Guid.NewGuid();
+
+        var outcome = await CompileAsync((firstKind, firstField, new[] { shared }), (secondKind, secondField, new[] { shared }));
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task ADeleteAndARenameOfOtherRecordsStayInTheList()
+    {
+        var outcome = await CompileAsync(
+            ("bulk_delete_habits", "delete", new[] { Guid.NewGuid(), Guid.NewGuid() }),
+            ("bulk_update_habits", "title", new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }));
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().HaveCount(2);
+    }
+}
