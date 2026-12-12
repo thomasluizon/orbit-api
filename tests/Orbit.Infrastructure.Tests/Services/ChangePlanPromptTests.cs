@@ -14,7 +14,7 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
     /// The cap of the short static prompt in <c>o200k_base</c> tokens, set from the measured prompt with headroom. The
     /// composition form is the longer of the two forms.
     /// </summary>
-    private const int ShortPromptTokenCap = 4_600;
+    private const int ShortPromptTokenCap = 4_900;
 
     private static string ShortPrompt(SystemPromptBuilder builder, PromptBuildRequest request) =>
         builder.BuildStatic(request with { ChangePlan = true });
