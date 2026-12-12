@@ -158,7 +158,7 @@ public sealed partial class AudioTranscriptionService : IAudioTranscriptionServi
 
     internal const float NoSpeechThreshold = 0.6f;
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Information,
+    [LoggerMessage(EventId = 2, Level = LogLevel.Debug,
         Message = "Audio segment no_speech_prob={NoSpeechProb} avg_logprob={AvgLogProb} duration_s={DurationSeconds} dropped={Dropped}")]
     private static partial void LogSegment(ILogger logger, float noSpeechProb, float avgLogProb, double durationSeconds, bool dropped);
 

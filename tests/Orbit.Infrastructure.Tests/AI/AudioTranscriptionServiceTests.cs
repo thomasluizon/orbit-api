@@ -65,6 +65,16 @@ public class AudioTranscriptionServiceTests
     }
 
     [Fact]
+    public async Task SegmentLog_IsDebugDetail_NotInformation()
+    {
+        var logger = new CapturingLogger();
+
+        await Transcribe(new Capture(Verbose(("Log my run", 0.02, -0.2))), "en", logger);
+
+        logger.Levels.Should().Equal(LogLevel.Debug);
+    }
+
+    [Fact]
     public async Task MixedSegments_DropsOnlyTheSilentOne()
     {
         var result = await Transcribe(Verbose(("Log my run", 0.02, -0.2), ("You", 0.95, -1.9), ("and my swim", 0.05, -0.4)));
@@ -119,12 +129,18 @@ public class AudioTranscriptionServiceTests
     {
         internal List<string> Messages { get; } = [];
 
+        internal List<LogLevel> Levels { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+            Func<TState, Exception?, string> formatter)
+        {
+            Levels.Add(logLevel);
+            Messages.Add(formatter(state, exception));
+        }
     }
 
     private sealed class Capture(string json) : HttpMessageHandler
