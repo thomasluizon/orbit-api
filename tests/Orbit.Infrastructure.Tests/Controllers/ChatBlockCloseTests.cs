@@ -43,7 +43,8 @@ public sealed class ChatBlockCloseTests : IDisposable
             .AddMediatR(config => config.RegisterServicesFromAssemblyContaining<CloseChatBlockCommand>())
             .AddSingleton<IIssuedAiBlockStore>(_store).AddSingleton<IUnitOfWork>(_work)
             .AddSingleton<IConversationTurnRecorder>(_fixture.Store).AddSingleton(_fixture.Flags)
-            .AddSingleton(_allowance).AddSingleton(_model).AddSingleton(SameTitleDetailWriters.NoHabits()).BuildServiceProvider();
+            .AddSingleton(_allowance).AddSingleton(_model).AddSingleton(SameTitleDetailWriters.NoHabits())
+            .AddSingleton<IGenericRepository<User>>(new GenericRepository<User>(_fixture.Db)).BuildServiceProvider();
     }
 
     private Guid UserId => _fixture.User.Id;
