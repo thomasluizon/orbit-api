@@ -53,22 +53,24 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The refusal of a change that names one record of a set of records with one title when nothing asks which one. The person
-    /// answered no question of this turn, so the model gets <c>ask_needed</c> once for each record set: it asks, or it sends the
+    /// answered no question about that set and the turn can ask one, so the model gets <c>ask_needed</c> once for each record set: it asks, or it sends the
     /// change again when the message already tells the records apart. A change on two or more records of the set (a count, an
     /// order or the whole set), or on a record that no other record shares a title with, is never refused.
     /// </summary>
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
         IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
     {
-        if (results.AskCalled || request.BlockAnswer is not null || AnswersAQuestion(request.History))
+        if (results.AskCalled || request.BlockAnswer is not null)
             return [];
+        var question = LastAssistantQuestion(request.History);
         var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
         var refused = new List<ChangeError>();
         foreach (var change in changes)
         {
             var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
-                .Where(group => group.Count > 1 && group.Count(habit => named.Contains(habit.Id)) == 1)
+                .Where(group => group.Count > 1 && group.Count(habit => named.Contains(habit.Id)) == 1
+                    && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title)))
                 .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
             if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
                 continue;
@@ -80,8 +82,33 @@ public partial class ProcessUserChatCommandHandler
         return refused;
     }
 
-    private static bool AnswersAQuestion(IReadOnlyList<ChatHistoryMessage>? history) =>
-        history?.LastOrDefault() is { Role: "assistant" } last && last.Content.Contains('?');
+    /// <summary>
+    /// The text of the last assistant message when it asks a question, or <c>null</c>. A recorded conversation keeps the model
+    /// context as JSON, so only its <c>assistant_text</c> counts, never a tool payload or a habit title.
+    /// </summary>
+    private static string? LastAssistantQuestion(IReadOnlyList<ChatHistoryMessage>? history)
+    {
+        if (history?.LastOrDefault() is not { Role: "assistant" } last)
+            return null;
+        var text = last.ServerOwned ? AssistantText(last.Content) : last.Content;
+        return text.Contains('?') ? text : null;
+    }
+
+    private static string AssistantText(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("assistant_text", out var text) && text.ValueKind == JsonValueKind.String
+                    ? text.GetString() ?? string.Empty
+                    : string.Empty;
+        }
+        catch (JsonException)
+        {
+            return content;
+        }
+    }
 
     private static ToolCallOutcome TypedAskError(AiToolCall call, string code, IReadOnlyDictionary<string, object?>? details = null) =>
         new(TypedToolError(call, code, details), null, null, null, null, FailureKey: code);

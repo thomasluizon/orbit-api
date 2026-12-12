@@ -64,7 +64,7 @@ public partial class ProcessUserChatCommandHandler
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
-            refused: UnaskedDuplicates(request, changes, results));
+            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : []);
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);

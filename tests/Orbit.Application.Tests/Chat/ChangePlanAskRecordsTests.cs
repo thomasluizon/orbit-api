@@ -126,4 +126,46 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().BeEmpty("the failed ask used the question of the turn");
         run.Held.Select(request => request.OperationId).Should().Equal("bulk_delete_habits");
     }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_AnUnrelatedQuestionInTheHistoryStillGetsAskNeeded()
+    {
+        List<ChatHistoryMessage> history = [new("user", "Show my habits."), new("assistant", "Here are your habits. Anything else?")];
+        var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
+            changePlan: true, history: history);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Held.Should().BeEmpty();
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle()
+            .Which.Code.Should().Be(ChangeListCompiler.AskNeeded);
+    }
+
+    [Theory]
+    [InlineData("Here are your habits.", false)]
+    [InlineData("Which Water - 710ml do you mean?", true)]
+    public async Task ChangePlanAskRecords_ServerOwnedHistoryIsReadByItsAssistantTextOnly(string assistantText, bool answered)
+    {
+        var context = JsonSerializer.Serialize(new
+        {
+            assistant_text = assistantText,
+            tool_results = new[] { new { title = "Water - 710ml?", note = "Anything else?" } }
+        });
+        List<ChatHistoryMessage> history = [new("user", "Hi."), new("assistant", context) { ServerOwned = true }];
+        var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
+            changePlan: true, history: history);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Held.Select(request => request.OperationId).Should().Equal(answered ? ["bulk_delete_habits"] : []);
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_ATurnWithNoAskToolIsNeverRefused()
+    {
+        var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
+            parts: false, changePlan: true);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(round => round).Where(result => result.Error == ChangeListCompiler.NotPrepared).Should().BeEmpty();
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
+    }
 }
