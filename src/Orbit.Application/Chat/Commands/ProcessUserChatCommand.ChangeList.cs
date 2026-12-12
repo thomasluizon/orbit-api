@@ -40,9 +40,7 @@ public partial class ProcessUserChatCommandHandler
         var calls = response.ToolCalls!;
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
-        var lists = changeCalls.Select(call => (Call: call, Changes: ChangeDeclarations.Read(call))).ToArray();
-        var changes = lists.SelectMany(list => list.Changes).ToArray();
-        var emptyLists = lists.Where(list => list.Changes.Count == 0).Select(list => list.Call).ToArray();
+        var changes = changeCalls.SelectMany(ChangeDeclarations.Read).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
         var askRecords = ask is null ? new HashSet<Guid>()
             : WithHierarchy(ChangeListCompiler.RecordIds(AskTool.ExecutionArguments(ask.Args)).ToHashSet(), results.AllHabits);
@@ -62,8 +60,8 @@ public partial class ProcessUserChatCommandHandler
                     outcomes[id] = outcome;
                 return [.. writes.Select(call => ChangeResultOf(call, outcomes[call.Id], results))];
             },
-            execution.PendingOperationStore, ct, [.. emptyLists.Select(call => ChangeListCompiler.EmptyList(call.Id))],
-            prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
+            execution.PendingOperationStore, ct,
+            withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
@@ -85,13 +83,11 @@ public partial class ProcessUserChatCommandHandler
         foreach (var waiting in compiled.Waiting)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
                 new { error = waiting.Code, errors = new[] { waiting } });
-        var unprepared = changes.Where(change => !outcomes.ContainsKey(change.Id))
-            .Concat(emptyLists.Select(call => new ProposedChange(call.Id, call.Name, call.Args))).ToArray();
-        foreach (var change in unprepared)
+        foreach (var change in changes.Where(change => !outcomes.ContainsKey(change.Id)).ToArray())
             outcomes[change.Id] = TypedChangeOutcome(change, ChangeListCompiler.NotPrepared,
                 new { error = ChangeListCompiler.NotPrepared, errors });
 
-        var traced = ordered.Where(call => writes.All(write => write.Id != call.Id)).Concat(emptyLists)
+        var traced = ordered.Where(call => writes.All(write => write.Id != call.Id))
             .Concat(changes.Select(change => new AiToolCall(change.Kind, change.Id, change.Arguments))).ToArray();
         RecordToolRound(response with { ToolCalls = traced }, ordered, outcomes, results, isCorrection: false);
         RecordReadOfferIntents(response, request, results);
