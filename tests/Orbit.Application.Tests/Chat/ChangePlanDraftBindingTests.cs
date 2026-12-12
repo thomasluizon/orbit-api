@@ -26,11 +26,10 @@ public partial class ProcessUserChatCommandHandlerTests
     /// error, and asks for the frequency with <paramref name="draftCallId"/>. The clarification store keeps the draft that
     /// the turn stashes, as the real store does.
     /// </summary>
-    private async Task<DraftCreateTurn> RunDraftCreateTurnAsync(string language, ChangeDeclarationShape shape, string draftCallId)
+    private async Task<DraftCreateTurn> RunDraftCreateTurnAsync(string language, string draftCallId)
     {
         SetupExistingParents(language);
         EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording);
-        _changeShape = shape;
         var create = new CreateHabitTool(_userDateService, _mediator);
         var bulk = new BulkCreateHabitsTool(_mediator);
         var handler = CreateHandler(create, bulk, RealAskTool());
@@ -80,13 +79,13 @@ public partial class ProcessUserChatCommandHandlerTests
     /// another draft binds to nothing.
     /// </summary>
     [Theory]
-    [InlineData("en", true, ChangeDeclarationShape.Kinds)]
-    [InlineData("pt-BR", true, ChangeDeclarationShape.Kinds)]
-    [InlineData("en", false, ChangeDeclarationShape.Kinds)]
-    [InlineData("pt-BR", false, ChangeDeclarationShape.Kinds)]
-    public async Task AskFormMap_DraftBindsToTheCompileErrorOfACreateChange(string language, bool bound, ChangeDeclarationShape shape)
+    [InlineData("en", true)]
+    [InlineData("pt-BR", true)]
+    [InlineData("en", false)]
+    [InlineData("pt-BR", false)]
+    public async Task AskFormMap_DraftBindsToTheCompileErrorOfACreateChange(string language, bool bound)
     {
-        var turn = await RunDraftCreateTurnAsync(language, shape, bound ? "new-draft" : "another-draft");
+        var turn = await RunDraftCreateTurnAsync(language, bound ? "new-draft" : "another-draft");
 
         turn.Result.IsSuccess.Should().BeTrue(turn.Result.Error);
         var compiled = turn.ToolResults[0].Should().ContainSingle().Subject;
@@ -112,11 +111,11 @@ public partial class ProcessUserChatCommandHandlerTests
     /// the new habit. The answer saves no habit.
     /// </summary>
     [Theory]
-    [InlineData("en", ChangeDeclarationShape.Kinds)]
-    [InlineData("pt-BR", ChangeDeclarationShape.Kinds)]
-    public async Task AskFormMap_TheAnswerOfABoundDraftCreatesThePreviewOfTheCreateChange(string language, ChangeDeclarationShape shape)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task AskFormMap_TheAnswerOfABoundDraftCreatesThePreviewOfTheCreateChange(string language)
     {
-        var turn = await RunDraftCreateTurnAsync(language, shape, "new-draft");
+        var turn = await RunDraftCreateTurnAsync(language, "new-draft");
         turn.Result.IsSuccess.Should().BeTrue(turn.Result.Error);
         var block = turn.Issued.Should().ContainSingle().Subject;
         block.ReadDefinition().DraftClarification.Should().Be(new AiDraftClarification("new-draft", "frequency_unit", turn.ClarificationId));
