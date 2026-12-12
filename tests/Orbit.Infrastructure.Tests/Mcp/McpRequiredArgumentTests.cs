@@ -178,8 +178,7 @@ public class McpRequiredArgumentTests
             await _timeout.CancelAsync();
             await Client.DisposeAsync();
             await _server.DisposeAsync();
-            try { await _run; }
-            catch (OperationCanceledException) { }
+            await _run;
             await _services.DisposeAsync();
             _timeout.Dispose();
         }
