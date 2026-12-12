@@ -284,7 +284,6 @@ public class OrbitDbContext : DbContext
         ConfigurePendingClarificationEntity(modelBuilder);
         modelBuilder.Entity<IssuedAiBlock>(entity =>
         {
-            entity.ToTable("IssuedAstraBlocks");
             entity.HasIndex(block => new { block.UserId, block.CreatedAtUtc });
             entity.HasIndex(block => block.ExpiresAtUtc);
             entity.Property(block => block.Form).HasMaxLength(16);
@@ -854,8 +853,9 @@ public class OrbitDbContext : DbContext
             entity.Property(u => u.SubscriptionExpiresAtUtc).HasColumnName("PlanExpiresAt");
             entity.Property(u => u.StripeRenewalStoppedByDeletion).HasDefaultValue(false);
             entity.Property(u => u.PlayRenewalStoppedByDeletion).HasDefaultValue(false);
-            entity.Property(u => u.ProactiveAiEnabled).HasColumnName("ProactiveAstraEnabled").HasDefaultValue(true).ValueGeneratedNever();
-            entity.Property(u => u.HasTriedAi).HasColumnName("HasTriedAstra");
+            entity.Property(u => u.ProactiveAiEnabled).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property<bool>("ProactiveAstraEnabled").HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property<bool>("HasTriedAstra");
             entity.Property(u => u.PublicProfileSlug).HasMaxLength(32);
             entity.Property(u => u.MascotMotionEnabled).HasDefaultValue(true).ValueGeneratedNever();
 
@@ -1142,8 +1142,28 @@ public class OrbitDbContext : DbContext
         }
     }
 
+    /// <summary>
+    /// Stores each renamed user value in its previous column too, because a release that reads only that column runs beside this one during a deploy.
+    /// https://render.com/docs/deploys#zero-downtime-deploys
+    /// </summary>
+    private void WritePreviousUserColumns()
+    {
+        foreach (var entry in ChangeTracker.Entries<User>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            WritePreviousColumn(entry.Property(user => user.ProactiveAiEnabled), entry.Property<bool>("ProactiveAstraEnabled"));
+            WritePreviousColumn(entry.Property(user => user.HasTriedAi), entry.Property<bool>("HasTriedAstra"));
+        }
+    }
+
+    private static void WritePreviousColumn(PropertyEntry<User, bool> current, PropertyEntry<User, bool> previous)
+    {
+        previous.CurrentValue = current.CurrentValue;
+        if (current.IsModified) previous.IsModified = true;
+    }
+
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        WritePreviousUserColumns();
         var owners = CacheOwners();
         if (owners.Habits.Length > 0)
             owners.Users.UnionWith(Habits.IgnoreQueryFilters().Where(habit => owners.Habits.Contains(habit.Id)).Select(habit => habit.UserId));
@@ -1177,6 +1197,7 @@ public class OrbitDbContext : DbContext
         cancellationToken.ThrowIfCancellationRequested();
         if (Database.CurrentTransaction is not null && TransactionCompletionToken is { } completionToken)
             cancellationToken = completionToken;
+        WritePreviousUserColumns();
         var nowAtUtc = DateTime.UtcNow;
         foreach (var entry in ChangeTracker.Entries<ITimestamped>().Where(entry => entry.State is EntityState.Modified or EntityState.Added))
             entry.Entity.UpdatedAtUtc = nowAtUtc;

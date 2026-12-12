@@ -12,15 +12,15 @@ in-process evaluation callers. It is excluded from JSON, so the mobile contract 
 
 ## Mode switch
 
-The `AppConfigs` key `AstraGroundingEnforce` defaults to `false` when absent. This is log-only
+The `AppConfigs` key `AiGroundingEnforce` defaults to `false` when absent. This is log-only
 mode. To enable enforcement, run this against the API's Render PostgreSQL database:
 
 ```sql
 INSERT INTO "AppConfigs" ("Key", "Value")
-VALUES ('AstraGroundingEnforce', 'true')
+VALUES ('AiGroundingEnforce', 'true')
 ON CONFLICT ("Key") DO UPDATE SET "Value" = EXCLUDED."Value";
 
-SELECT "Key", "Value" FROM "AppConfigs" WHERE "Key" = 'AstraGroundingEnforce';
+SELECT "Key", "Value" FROM "AppConfigs" WHERE "Key" = 'AiGroundingEnforce';
 ```
 
 Read back the exact value. `AppConfigService` caches each key for 30 minutes per process,

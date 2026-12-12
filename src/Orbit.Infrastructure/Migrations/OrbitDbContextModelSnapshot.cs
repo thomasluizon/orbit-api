@@ -1609,7 +1609,7 @@ namespace Orbit.Infrastructure.Migrations
 
                     b.HasIndex("UserId", "CreatedAtUtc");
 
-                    b.ToTable("IssuedAstraBlocks", (string)null);
+                    b.ToTable("IssuedAiBlocks");
                 });
 
             modelBuilder.Entity("Orbit.Domain.Entities.MarketingContact", b =>
@@ -2859,8 +2859,10 @@ namespace Orbit.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("HasTriedAi")
-                        .HasColumnType("boolean")
-                        .HasColumnName("HasTriedAstra");
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("HasTriedAstra")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsAdmin")
                         .HasColumnType("boolean");
@@ -2942,8 +2944,11 @@ namespace Orbit.Infrastructure.Migrations
 
                     b.Property<bool>("ProactiveAiEnabled")
                         .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("ProactiveAstraEnabled");
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("ProactiveAstraEnabled")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
 
                     b.Property<bool>("PublicProfileShowAchievements")
                         .HasColumnType("boolean");

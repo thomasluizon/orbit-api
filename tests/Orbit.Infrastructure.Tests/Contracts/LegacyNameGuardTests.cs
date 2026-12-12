@@ -40,7 +40,6 @@ public class LegacyNameGuardTests
         (@"""ProactiveAstraEnabled""", TableOrColumn),
         (@"""HasTriedAstra""", TableOrColumn),
         (@"""IssuedAstraBlocks""", TableOrColumn),
-        (@"AstraGroundingEnforce", ConfigKey),
         (@"""IssuedAstraBlocksDays""", ConfigKey),
         (@"\$""astra-blocks:\{request\.UserId\}""", LockKey),
         (@"\(string\?\)""[^""]*Astra[^""]*""", SeedText),

@@ -88,7 +88,7 @@ choice options from the revised item.
 
 These turns return `pendingOperations` with no `aiMessage`, text parts, follow-ups
 or streamed text deltas. Preview grounding is enforced independently of the global
-`AstraGroundingEnforce` setting.
+`AiGroundingEnforce` setting.
 
 ## Combined account changes
 
