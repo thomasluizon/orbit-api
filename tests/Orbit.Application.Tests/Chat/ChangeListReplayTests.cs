@@ -23,8 +23,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
-    private ChangeDeclarationShape _changeShape = ChangeDeclarationShape.Kinds;
-
     /// <summary>The in-memory databases of the real store, alive until the test ends.</summary>
     private readonly List<OrbitDbContext> _changeListDatabases = [];
 
@@ -81,7 +79,7 @@ public partial class ProcessUserChatCommandHandlerTests
     /// response and <paramref name="continuations"/> the recorded replies after it. The executor turns down a write whose
     /// habit targets hold an id that is not one of the person's habits.
     /// </summary>
-    private async Task<ChangeListRun> RunChangeListAsync(ChangeDeclarationShape shape, string language,
+    private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
         string[]? partKinds = null, bool trace = false, params IAiTool[] tools)
     {
@@ -93,7 +91,6 @@ public partial class ProcessUserChatCommandHandlerTests
             EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiEvalTrace);
         else
             EnableChangePlan(FeatureFlagKeys.AiBlockFirst);
-        _changeShape = shape;
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetLanguage(language);
         SetupUserAndPayGate(user);
@@ -161,12 +158,12 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_TwoDeletesAndFourRenamesFormOneChangeSetWithSixItemsAndAPlan(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_TwoDeletesAndFourRenamesFormOneChangeSetWithSixItemsAndAPlan(string language)
     {
         var title = language == "en" ? "Tidy the Water habits" : "Organizar os hábitos Water";
-        var run = await RunChangeListAsync(shape, language,
+        var run = await RunChangeListAsync(language,
             children => ChangeList(title, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id))),
             _ => [Text(language)]);
@@ -189,19 +186,19 @@ public partial class ProcessUserChatCommandHandlerTests
         var names = run.Requests.Should().ContainSingle().Subject.ToolDeclarations
             .Select(declaration => JsonSerializer.SerializeToElement(declaration).GetProperty("name").GetString()).ToArray();
         names.Should().NotContain(PlanToolDeclaration.Name).And.NotContain("delete_habit");
-        names.Should().Contain("bulk_delete_habits").And.NotContain(ChangeDeclarations.WrapperName);
+        names.Should().Contain("bulk_delete_habits");
     }
 
     /// <summary>A change is a call of its own, so the chat boundary turns down an unknown record (#2154).</summary>
     private const string UnknownTargetCode = "unknown_reference:bulk_update_habits:habit";
 
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_OneFailedChangeBesideThreeHoldsNothingAndNamesOnlyThatChange(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_OneFailedChangeBesideThreeHoldsNothingAndNamesOnlyThatChange(string language)
     {
         var unknown = Guid.NewGuid();
-        var run = await RunChangeListAsync(shape, language,
+        var run = await RunChangeListAsync(language,
             children => ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename-a", children[..2].Select(child => (object)child.Id)),
                 RenameChange("rename-b", [children[2].Id, children[3].Id], "Water - 1L"),
@@ -224,13 +221,13 @@ public partial class ProcessUserChatCommandHandlerTests
     /// first and a failed change second saves nothing and holds nothing, and the error list names the failed change only.
     /// </summary>
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_AWriteWithNoChangeBesideAFailedChangeSavesNothingAndHoldsNothing(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_AWriteWithNoChangeBesideAFailedChangeSavesNothingAndHoldsNothing(string language)
     {
         const string sameTitle = "Water - 710ml";
         var writes = new List<AgentExecuteOperationRequest>();
-        var run = await RunChangeListAsync(shape, language,
+        var run = await RunChangeListAsync(language,
             children => ChangeList(null, true, RenameChange("no-change", [children[0].Id], sameTitle),
                 RenameChange("unknown", [Guid.NewGuid()])),
             _ => [Text(language)],
@@ -258,11 +255,11 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_RepairRoundPreparesTheCorrectedList(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_RepairRoundPreparesTheCorrectedList(string language)
     {
-        var run = await RunChangeListAsync(shape, language,
+        var run = await RunChangeListAsync(language,
             children => ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
             children => [ChangeList(null, true, DeleteChange("delete", children[4..]),
@@ -276,13 +273,13 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_ASecondFailedListEndsTheTurnWithNoPreviewAndSaysSo(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_ASecondFailedListEndsTheTurnWithNoPreviewAndSaysSo(string language)
     {
         var failing = (Habit[] children) => ChangeList(null, true, DeleteChange("delete", children[4..]),
             RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
-        var run = await RunChangeListAsync(shape, language, failing, children => [failing(children), Text(language)]);
+        var run = await RunChangeListAsync(language, failing, children => [failing(children), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.ToolResults.Should().ContainSingle("the model gets one repair round and no third call");
@@ -291,11 +288,10 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
-    [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds)]
-    public async Task ChangeList_AnExternalChangeGetsItsOwnPreviewAndNeverJoinsTheChangeSet(ChangeDeclarationShape shape)
+    [Fact]
+    public async Task ChangeList_AnExternalChangeGetsItsOwnPreviewAndNeverJoinsTheChangeSet()
     {
-        var run = await RunChangeListAsync(shape, "en",
+        var run = await RunChangeListAsync("en",
             children => ChangeList("Water and plan", true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id)), ExternalChange("plan", "yearly")),
             _ => [Text("en")]);
@@ -308,11 +304,10 @@ public partial class ProcessUserChatCommandHandlerTests
         previews.Should().ContainSingle(preview => preview.CapabilityId == ExternalTool);
     }
 
-    [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds)]
-    public async Task ChangeList_AFourthPreviewReturnsTooManyPreviews(ChangeDeclarationShape shape)
+    [Fact]
+    public async Task ChangeList_AFourthPreviewReturnsTooManyPreviews()
     {
-        var run = await RunChangeListAsync(shape, "en",
+        var run = await RunChangeListAsync("en",
             _ => ChangeList(null, true, ExternalChange("a", "1"), ExternalChange("b", "2"), ExternalChange("c", "3"),
                 ExternalChange("d", "4")),
             _ => [Text("en")]);
@@ -324,11 +319,10 @@ public partial class ProcessUserChatCommandHandlerTests
             .Which.Should().Match<ChangeError>(error => error.Code == ChangeListCompiler.TooManyPreviews && error.Change == "d");
     }
 
-    [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds)]
-    public async Task ChangeList_ThreeOlderOpenPreviewsDoNotBlockANewList(ChangeDeclarationShape shape)
+    [Fact]
+    public async Task ChangeList_ThreeOlderOpenPreviewsDoNotBlockANewList()
     {
-        var run = await RunChangeListAsync(shape, "en",
+        var run = await RunChangeListAsync("en",
             children => ChangeList(null, true, DeleteChange("delete", children[4..]), ExternalChange("plan", "yearly"),
                 ExternalChange("key", "rotate")),
             _ => [Text("en")],
@@ -344,9 +338,9 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "choice")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pickList")]
-    public async Task ChangeList_AChangeOnARecordOfTheAskWaitsAndAnIndependentChangeCompiles(ChangeDeclarationShape shape, string form)
+    [InlineData("choice")]
+    [InlineData("pickList")]
+    public async Task ChangeList_AChangeOnARecordOfTheAskWaitsAndAnIndependentChangeCompiles(string form)
     {
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
@@ -363,7 +357,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 }
             }))
             : ModelPickList(children[..2], "log_habits");
-        var run = await RunChangeListAsync(shape, "en", children =>
+        var run = await RunChangeListAsync("en", children =>
         {
             var list = ChangeList(null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
             return list with { ToolCalls = [.. list.ToolCalls!, Ask(children)] };
@@ -378,11 +372,10 @@ public partial class ProcessUserChatCommandHandlerTests
             "the dependent change waits for the answer");
     }
 
-    [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds)]
-    public async Task ChangeList_AWaitingChangeReturnsWaitsForAnswerToTheModel(ChangeDeclarationShape shape)
+    [Fact]
+    public async Task ChangeList_AWaitingChangeReturnsWaitsForAnswerToTheModel()
     {
-        var run = await RunChangeListAsync(shape, "en", children =>
+        var run = await RunChangeListAsync("en", children =>
         {
             var list = ChangeList(null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
             return list with
@@ -406,10 +399,10 @@ public partial class ProcessUserChatCommandHandlerTests
     /// arguments with the same offer metadata, and the preview holds the same fields with the same provenance and removal.
     /// </summary>
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "repeat-en-r1")]
-    [InlineData(ChangeDeclarationShape.Kinds, "repeat-pt-BR-r3")]
-    [InlineData(ChangeDeclarationShape.Kinds, "dated-reminder-pt-BR-r2")]
-    public async Task ChangeList_AnOfferOnACreateChangeGivesTheSamePreviewAndOfferMetadata(ChangeDeclarationShape shape, string capture)
+    [InlineData("repeat-en-r1")]
+    [InlineData("repeat-pt-BR-r3")]
+    [InlineData("dated-reminder-pt-BR-r2")]
+    public async Task ChangeList_AnOfferOnACreateChangeGivesTheSamePreviewAndOfferMetadata(string capture)
     {
         SetupUserAndPayGate();
         EnableComposition();
@@ -421,8 +414,6 @@ public partial class ProcessUserChatCommandHandlerTests
         var outcomes = R9fWriteExecutor(create);
         SetupAiResponse(new AiResponse { ToolCalls = [recorded], ConversationContext = TestConversationContext });
         var before = await oldPath.Handle(new(UserId, "Prepare the requested preview.", ClientContext: OfferClient(language)), default);
-
-        _changeShape = shape;
         EnableChangePlan(FeatureFlagKeys.AiBlockFirst);
         var habit = JsonNode.Parse(recorded.Args.GetRawText())!.AsObject();
         habit.Remove(TerminalWriteDirective.CompleteArgument);
@@ -444,11 +435,10 @@ public partial class ProcessUserChatCommandHandlerTests
         actual.Items!.Single().Fields.Should().Contain(field => field.Provenance == "suggested" && field.Removal != null);
     }
 
-    [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds)]
-    public async Task ChangeList_TheEvalTraceRecordsEachChangeWithItsKindAndArguments(ChangeDeclarationShape shape)
+    [Fact]
+    public async Task ChangeList_TheEvalTraceRecordsEachChangeWithItsKindAndArguments()
     {
-        var run = await RunChangeListAsync(shape, "en",
+        var run = await RunChangeListAsync("en",
             children => ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id))),
             _ => [Text("en")], trace: true);
@@ -466,9 +456,8 @@ public partial class ProcessUserChatCommandHandlerTests
     /// A list with an error beside an <c>ask</c> issues no question, so the turn keeps its repair round. The repaired list
     /// prepares its preview and the question of the repair shows beside it.
     /// </summary>
-    [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds)]
-    public async Task ChangeList_AFailedListBesideAnAskIssuesNoQuestionAndKeepsTheRepairRound(ChangeDeclarationShape shape)
+    [Fact]
+    public async Task ChangeList_AFailedListBesideAnAskIssuesNoQuestionAndKeepsTheRepairRound()
     {
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
@@ -479,7 +468,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 input = new { form = "choice", missing_input = "record_selection", question = "Which?", about = children[..2].Select(child => child.Id.ToString()) }
             }))]
         };
-        var run = await RunChangeListAsync(shape, "en",
+        var run = await RunChangeListAsync("en",
             children => WithAsk(ChangeList(null, false, DeleteChange("delete", children[5..]), RenameChange("rename", [Guid.NewGuid()])), children),
             children => [WithAsk(ChangeList(null, false, DeleteChange("delete", children[5..])), children), Text("en")],
             tools: [RealAskTool()]);
