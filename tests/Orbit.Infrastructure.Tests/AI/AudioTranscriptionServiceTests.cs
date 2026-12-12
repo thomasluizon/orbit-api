@@ -2,6 +2,7 @@ using System.ClientModel.Primitives;
 using System.Net;
 using System.Text;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -19,6 +20,8 @@ public class AudioTranscriptionServiceTests
     [InlineData("You", 0.92, -1.4)]
     [InlineData("Subs by www.zeoranger.co.uk", 0.88, -1.8)]
     [InlineData("Legendas pela comunidade Amara.org", 0.97, -2.1)]
+    [InlineData("you", 0.8, -0.5)]
+    [InlineData("you", 0.61, -0.1)]
     public async Task SilentSegment_ReturnsEmptyTranscriptionError(string invented, double noSpeech, double logProb)
     {
         var result = await Transcribe(Verbose((invented, noSpeech, logProb)));
@@ -39,13 +42,36 @@ public class AudioTranscriptionServiceTests
     }
 
     [Theory]
-    [InlineData(0.9, -0.3)]
     [InlineData(0.1, -1.6)]
-    public async Task SegmentFailingOnlyOneThreshold_IsKept(double noSpeech, double logProb)
+    [InlineData(0.6, -0.3)]
+    public async Task SegmentWithNoSpeechAtOrBelowThreshold_IsKept(double noSpeech, double logProb)
     {
         var result = await Transcribe(Verbose(("Log my run", noSpeech, logProb)));
 
         result.Value.Should().Be("Log my run");
+    }
+
+    [Fact]
+    public async Task EachSegment_LogsItsValuesAndNeverItsText()
+    {
+        var logger = new CapturingLogger();
+
+        await Transcribe(new Capture(Verbose(("Log my run", 0.02, -0.2), ("secret words", 0.8, -0.5))), "en", logger);
+
+        logger.Messages.Should().HaveCount(2);
+        logger.Messages[0].Should().Contain("0.02").And.Contain("-0.2").And.Contain("1").And.Contain("dropped=False");
+        logger.Messages[1].Should().Contain("0.8").And.Contain("-0.5").And.Contain("dropped=True");
+        logger.Messages.Should().AllSatisfy(m => m.Should().NotContain("Log my run").And.NotContain("secret"));
+    }
+
+    [Fact]
+    public async Task SegmentLog_IsDebugDetail_NotInformation()
+    {
+        var logger = new CapturingLogger();
+
+        await Transcribe(new Capture(Verbose(("Log my run", 0.02, -0.2))), "en", logger);
+
+        logger.Levels.Should().Equal(LogLevel.Debug);
     }
 
     [Fact]
@@ -77,7 +103,7 @@ public class AudioTranscriptionServiceTests
     private static Task<Result<string>> Transcribe(string json, string language = "en") =>
         Transcribe(new Capture(json), language);
 
-    private static async Task<Result<string>> Transcribe(Capture capture, string language = "en")
+    private static async Task<Result<string>> Transcribe(Capture capture, string language = "en", ILogger<AudioTranscriptionService>? logger = null)
     {
         var flags = Substitute.For<IFeatureFlagService>();
         var service = new AudioTranscriptionService(Options.Create(new AiSettings
@@ -85,7 +111,7 @@ public class AudioTranscriptionServiceTests
             ApiKey = "test-key",
             BaseUrl = "https://orbit.test/v1",
             MaxRetries = 0
-        }), NullLogger<AudioTranscriptionService>.Instance,
+        }), logger ?? NullLogger<AudioTranscriptionService>.Instance,
             new HttpClientPipelineTransport(new HttpClient(capture)), flags);
         using var audio = AudioTranscriptionBudgetTests.Wave();
         return await service.TranscribeAsync(audio, "recording.wav", language);
@@ -97,6 +123,24 @@ public class AudioTranscriptionServiceTests
             $$"""{"id":{{i}},"seek":0,"start":{{i}}.0,"end":{{i + 1}}.0,"text":"{{s.Text}}","tokens":[1],"temperature":0.0,"avg_logprob":{{s.LogProb}},"compression_ratio":1.0,"no_speech_prob":{{s.NoSpeech}}}"""));
         var text = string.Concat(segments.Select(s => s.Text));
         return $$"""{"task":"transcribe","language":"en","duration":2.0,"text":"{{text}}","segments":[{{string.Join(',', rows)}}]}""";
+    }
+
+    private sealed class CapturingLogger : ILogger<AudioTranscriptionService>
+    {
+        internal List<string> Messages { get; } = [];
+
+        internal List<LogLevel> Levels { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Levels.Add(logLevel);
+            Messages.Add(formatter(state, exception));
+        }
     }
 
     private sealed class Capture(string json) : HttpMessageHandler
