@@ -9,7 +9,7 @@ public static partial class GroundednessChecker
 {
     public static IReadOnlyList<GroundingViolation> Check(
         string? text, TurnFactSet facts, IEnumerable<string>? knownEntityNames = null, string? language = null,
-        string? userMessage = null, GroundingNameIndex? nameIndex = null)
+        string? userMessage = null, GroundingNameIndex? nameIndex = null, IReadOnlyList<string>? answerWords = null)
     {
         if (string.IsNullOrWhiteSpace(text))
             return [];
@@ -29,7 +29,11 @@ public static partial class GroundednessChecker
         nameIndex ??= new GroundingNameIndex(knownEntityNames ?? []);
         var quotedNames = GroundingTokens.QuotedNames().Matches(text).Select(match => match.Groups[1].Value)
             .Concat(NamedEntityPattern().Matches(text).Select(match => match.Groups[1].Value.Trim()));
-        foreach (var name in nameIndex.FindIn(normalizedText).Concat(new GroundingNameIndex(quotedNames).FindIn(normalizedText)))
+        var claimedNames = nameIndex.FindIn(normalizedText)
+            .Concat(new GroundingNameIndex(quotedNames).FindIn(normalizedText)).ToArray();
+        var answered = GroundingTokens.NormalizeName(string.Join('\n', answerWords ?? []));
+        allowed.UnionWith(new GroundingNameIndex(claimedNames).FindIn(answered).Select(name => ("EntityName", name)));
+        foreach (var name in claimedNames)
             if (!allowed.Contains(("EntityName", name)))
                 violations.Add(new GroundingViolation("EntityName", name));
         return violations.ToArray();
