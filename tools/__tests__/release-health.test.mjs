@@ -70,22 +70,40 @@ globalThis.fetch = async url => {
   }
 }
 
-test("a Healthy stale instance converges on the next probe", () => {
+test("a Healthy stale instance converges and then holds the target for 60 seconds", () => {
   const result = replay(step, [{ body: stale }, { body: healthy }])
   assert.equal(result.status, 0, result.stdout + result.stderr)
-  assert.equal(result.calls.length, 2)
-  assert.deepEqual(result.waits, [5000])
-  assert.equal(result.elapsed, 5000)
+  assert.equal(result.calls.length, 14)
+  assert.equal(result.elapsed, 65_000)
 })
 
-test("the first matching response finishes immediately", () => {
+test("the first matching response does not finish before the hold ends", () => {
   const result = replay(step, [{ body: healthy }])
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.calls.length, 1)
-  assert.deepEqual(result.waits, [])
-  assert.equal(result.elapsed, 0)
-  assert.match(result.stdout, /attempts=1 elapsed=0\.000s/)
+  assert.equal(result.calls.length, 13)
+  assert.equal(result.elapsed, 60_000)
+  assert.match(result.stdout, /attempts=13 elapsed=60\.000s held=60\.000s result=healthy-target/)
   assert.equal(result.calls[0].url, "https://api.useorbit.org/health")
+})
+
+for (const [kind, entry] of [
+  ["a stale instance", { body: stale }],
+  ["an unhealthy body", { body: { ...healthy, status: "Unhealthy" } }],
+  ["an HTTP error", { body: healthy, http: 502 }],
+  ["a transport error", { transport: true }],
+]) {
+  test(`${kind} after the first match starts the hold again`, () => {
+    const result = replay(step, [{ body: healthy }, entry, { body: healthy }])
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.equal(result.calls.length, 15)
+    assert.equal(result.elapsed, 70_000)
+  })
+}
+
+test("a target that never holds exhausts the deadline", () => {
+  const result = replay(step, Array.from({ length: 48 }, (_, index) => ({ body: index % 2 ? stale : healthy })))
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.equal(result.elapsed, 240_000)
 })
 
 for (const [kind, entry] of [
@@ -97,11 +115,11 @@ for (const [kind, entry] of [
   test(`persistent ${kind} exhausts the single deadline`, () => {
     const result = replay(step, [entry])
     assert.equal(result.status, 1, result.stdout + result.stderr)
-    assert.equal(result.elapsed, 180_000)
-    assert.equal(result.calls.length, 36)
-    assert.equal(result.waits.length, 36)
-    assert.ok(result.calls.every(call => call.timeout === Math.min(10_000, 180_000 - call.start) && call.start < 180_000))
-    assert.match(result.stderr, new RegExp(`expected=${healthy.commit} status=\\S+ commit=\\S+ attempts=36 elapsed=180\\.000s`))
+    assert.equal(result.elapsed, 240_000)
+    assert.equal(result.calls.length, 48)
+    assert.equal(result.waits.length, 48)
+    assert.ok(result.calls.every(call => call.timeout === Math.min(10_000, 240_000 - call.start) && call.start < 240_000))
+    assert.match(result.stderr, new RegExp(`expected=${healthy.commit} status=\\S+ commit=\\S+ attempts=48 elapsed=240\\.000s`))
     assert.doesNotMatch(result.stdout + result.stderr, /private|description|background-services|Database reachable/)
   })
 }
@@ -109,7 +127,7 @@ for (const [kind, entry] of [
 test("a wrong target never accepts a prefix or another commit", () => {
   const result = replay(step, [{ body: healthy }], stale.commit)
   assert.equal(result.status, 1)
-  assert.equal(result.elapsed, 180_000)
+  assert.equal(result.elapsed, 240_000)
   assert.match(result.stderr, new RegExp(`expected=${stale.commit} status=Healthy commit=${healthy.commit}`))
 })
 
