@@ -485,6 +485,55 @@ public sealed class ProactiveEngineServiceTests
         (ranges[0].End - ranges[0].Start).TotalHours.Should().Be(4);
     }
 
+    [Fact]
+    public async Task WeeklyReview_NamesTheStrongestAndTheMostSlippedHabitGroupWithTheWeekBefore()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        Habit Add(string title, Guid? parent = null)
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, title, FrequencyUnit.Day, 1,
+                Today.AddDays(-30), ParentHabitId: parent, CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+            h.Db.Habits.Add(habit);
+            return habit;
+        }
+        var water = Add("Water");
+        var glassA = Add("Glass A", water.Id);
+        var glassB = Add("Glass B", water.Id);
+        var read = Add("Read");
+        foreach (var day in Enumerable.Range(1, 14))
+        {
+            var date = Today.AddDays(-day);
+            if (day > 7 || day <= 3) glassA.Log(date, advanceDueDate: false);
+            if (day > 7) glassB.Log(date, advanceDueDate: false);
+            if (day <= 9) read.Log(date, advanceDueDate: false);
+        }
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.HabitTitles.Should().Equal("Read", "Water");
+        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 2), new HabitWeek(3, 14, 14));
+        facts.PreviousCompletions.Should().Be(14 + 2);
+    }
+
+    [Fact]
+    public async Task Today_TheMorningLineStaysWhileItNamesAnOpenHabitAndTheWeeklyLineTakesOverAfterIt()
+    {
+        using var h = new Harness(8);
+        h.SeedTrigger(ProactiveTrigger.WeeklyReview);
+        await h.Run();
+        (await h.Db.ProactiveItems.Select(i => i.Trigger).ToListAsync()).Should().Contain([ProactiveTrigger.WeeklyReview, ProactiveTrigger.MorningPlan]);
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.MorningPlan);
+
+        var habit = await h.Db.Habits.SingleAsync();
+        h.Db.HabitLogs.Add(habit.Log(Today).Value);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.WeeklyReview);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

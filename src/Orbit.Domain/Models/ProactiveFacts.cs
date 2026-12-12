@@ -20,6 +20,11 @@ public sealed record ProactiveFacts(
     int? BadHabitSlips = null,
     bool? HadScheduledHabitsYesterday = null,
     bool? HadPositiveLogsYesterday = null,
-    bool? HadRecentActivity = null);
+    bool? HadRecentActivity = null,
+    int? PreviousCompletions = null,
+    IReadOnlyList<HabitWeek>? WeekHabits = null);
+
+/// <summary>One habit or parent group of the reviewed week; entry i describes HabitTitles[i].</summary>
+public sealed record HabitWeek(int Done, int Scheduled, int PreviousDone);
 
 public sealed record ProactiveMessage(string Text, string ActionLabel, string ActionPrompt);

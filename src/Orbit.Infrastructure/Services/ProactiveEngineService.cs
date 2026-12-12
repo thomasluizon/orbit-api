@@ -329,7 +329,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
             && l.Date >= yesterday.AddDays(-ProactiveRules.RestartLookbackDays));
         if (hadScheduled && !hadPositiveLogsYesterday && hadRecentActivity)
             result.Add(new(ProactiveTrigger.RestartAfterMiss, [], HadScheduledHabitsYesterday: hadScheduled,
-                HadPositiveLogsYesterday: hadPositiveLogsYesterday, HadRecentActivity: hadRecentActivity));
+                HadPositiveLogsYesterday: hadPositiveLogsYesterday, HadRecentActivity: hadRecentActivity, HabitCount: due.Count));
         if (open.Count > 0)
             result.Add(new(ProactiveTrigger.EveningCheckin, open.Select(h => h.Title).ToList(), open.Count,
                 user.CurrentStreak, user.CurrentStreak >= ProactiveRules.StreakMentionMinimum));
@@ -374,29 +374,66 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         HabitScheduleService.IsHabitDueOnDate(habit, date, weekStartDay)
         && (habit.Schedule != HabitSchedule.Flexible || HabitScheduleService.IsFlexibleHabitDueOnDate(habit, date, habit.Logs, weekStartDay));
 
+    private sealed class WeekTally(string title)
+    {
+        public string Title { get; } = title;
+        public int Done, Scheduled, PreviousDone;
+        public double Rate => Scheduled == 0 ? 0 : (double)Done / Scheduled;
+    }
+
     private static ProactiveFacts? WeeklyFacts(List<Habit> allHabits, User user, DateOnly today, TimeZoneInfo timeZone)
     {
         var yesterday = today.AddDays(-1);
         if ((int)today.DayOfWeek != user.WeekStartDay) return null;
         var from = today.AddDays(-ProactiveRules.WeekDays);
+        var previousFrom = from.AddDays(-ProactiveRules.WeekDays);
+        var byId = allHabits.ToDictionary(h => h.Id);
         var scheduledByDate = allHabits.Where(h => !h.IsBadHabit)
-            .SelectMany(h => HabitScheduleService.GetHistoricalScheduledDates(h, from, yesterday, timeZone, user.WeekStartDay)
+            .SelectMany(h => HabitScheduleService.GetHistoricalScheduledDates(h, previousFrom, yesterday, timeZone, user.WeekStartDay)
                 .Select(date => (Date: date, Habit: h)))
             .ToLookup(x => x.Date, x => x.Habit);
         var scheduled = 0;
         var completions = 0;
-        for (var date = from; date <= yesterday; date = date.AddDays(1))
+        var previous = 0;
+        var groups = new Dictionary<Guid, WeekTally>();
+        for (var date = previousFrom; date <= yesterday; date = date.AddDays(1))
         {
-            var leaves = Leaves(scheduledByDate[date].ToList());
-            scheduled += leaves.Count;
-            completions += leaves.Sum(h => h.Logs.Count(l => l.Date == date && l.Value > 0));
+            var thisWeek = date >= from;
+            foreach (var leaf in Leaves(scheduledByDate[date].ToList()))
+            {
+                var done = leaf.Logs.Count(l => l.Date == date && l.Value > 0);
+                var root = RootOf(leaf, byId);
+                if (!groups.TryGetValue(root.Id, out var tally)) groups[root.Id] = tally = new(root.Title);
+                if (thisWeek) { scheduled++; completions += done; tally.Scheduled++; if (done > 0) tally.Done++; }
+                else { previous += done; if (done > 0) tally.PreviousDone++; }
+            }
         }
         var slips = allHabits.Where(h => h.IsBadHabit).SelectMany(h => h.Logs)
             .Count(l => l.Value > 0 && l.Date >= from && l.Date <= yesterday);
-        if (scheduled > 0)
-            return new(ProactiveTrigger.WeeklyReview, [], PeriodFrom: from, PeriodTo: yesterday,
-                TotalCompletions: completions, TotalScheduled: scheduled, BadHabitSlips: slips);
-        return null;
+        if (scheduled == 0) return null;
+        var picked = Highlights(groups.Values);
+        return new(ProactiveTrigger.WeeklyReview, picked.Select(t => t.Title).ToList(), PeriodFrom: from, PeriodTo: yesterday,
+            TotalCompletions: completions, TotalScheduled: scheduled, BadHabitSlips: slips, PreviousCompletions: previous,
+            WeekHabits: picked.Select(t => new HabitWeek(t.Done, t.Scheduled, t.PreviousDone)).ToList());
+    }
+
+    private static Habit RootOf(Habit habit, Dictionary<Guid, Habit> byId)
+    {
+        for (var depth = 0; depth < 8 && habit.ParentHabitId is { } parent && byId.TryGetValue(parent, out var up); depth++)
+            habit = up;
+        return habit;
+    }
+
+    private static List<WeekTally> Highlights(IEnumerable<WeekTally> groups)
+    {
+        var named = groups.Where(t => t.Scheduled > 0 && !string.IsNullOrWhiteSpace(t.Title) && !t.Title.Any(char.IsControl)).ToList();
+        var strongest = named.Where(t => t.Done > 0).OrderByDescending(t => t.Rate).ThenByDescending(t => t.Done)
+            .ThenBy(t => t.Title, StringComparer.Ordinal).FirstOrDefault();
+        var slipped = named.Where(t => t.PreviousDone > t.Done).OrderByDescending(t => t.PreviousDone - t.Done)
+            .ThenBy(t => t.Title, StringComparer.Ordinal).FirstOrDefault();
+        var gained = named.Where(t => t.Done > t.PreviousDone).OrderByDescending(t => t.Done - t.PreviousDone)
+            .ThenBy(t => t.Title, StringComparer.Ordinal).FirstOrDefault();
+        return new[] { strongest, slipped, gained }.OfType<WeekTally>().Distinct().ToList();
     }
 
     private static bool CalendarAllowed(Batch batch, User user) =>
@@ -492,7 +529,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         var facts = await EvaluateUserAsync(batch, user, nowUtc, false, cancellationToken);
         var today = batch.LocalDates[user.Id];
         var current = batch.Items.Where(i => i.UserId == userId && i.LocalDate == today && !i.EndedAtUtc.HasValue)
-            .OrderBy(i => i.Trigger).ThenBy(i => i.CreatedAtUtc).FirstOrDefault();
+            .OrderBy(i => SlotRank(i.Trigger, facts)).ThenBy(i => i.Trigger).ThenBy(i => i.CreatedAtUtc).FirstOrDefault();
         if (current is not null)
         {
             current.Show(nowUtc);
@@ -500,9 +537,22 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
             if (current.EndedAtUtc.HasValue) return null;
             var fact = facts.Single(f => f.Trigger == current.Trigger && f.GoalId == current.GoalId);
             if (current.FactsJson != JsonSerializer.Serialize(fact))
+            {
+                FactsChanged(logger, current.Trigger);
                 return current.WithCurrentContent(fact, AiProactiveCheckinMessageService.Template(fact, user.Language ?? "en"));
+            }
         }
         return current;
+    }
+
+    internal static int SlotRank(ProactiveTrigger trigger, List<ProactiveFacts> facts) =>
+        trigger == ProactiveTrigger.WeeklyReview && MorningNamesOpenHabit(facts) ? (int)ProactiveTrigger.MorningPlan * 2 + 1 : (int)trigger * 2;
+
+    private static bool MorningNamesOpenHabit(List<ProactiveFacts> facts)
+    {
+        var open = facts.FirstOrDefault(f => f.Trigger == ProactiveTrigger.EveningCheckin);
+        return open is not null && facts.FirstOrDefault(f => f.Trigger == ProactiveTrigger.MorningPlan)
+            ?.HabitTitles.Intersect(open.HabitTitles, StringComparer.Ordinal).Any() == true;
     }
 
     public async Task<bool?> IsItemActiveAsync(Guid userId, Guid itemId, CancellationToken cancellationToken)
@@ -580,6 +630,8 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Proactive evaluation failed for user {UserId}")]
     private static partial void UserFailed(ILogger logger, Exception exception, Guid userId);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Proactive item {Trigger} no longer matches its facts; showing the grounded template")]
+    private static partial void FactsChanged(ILogger logger, ProactiveTrigger trigger);
     [LoggerMessage(Level = LogLevel.Debug, Message = "Calendar read skipped for proactive user {UserId}")]
     private static partial void CalendarSkipped(ILogger logger, Guid userId);
     [LoggerMessage(Level = LogLevel.Warning, Message = "Proactive analytics capture failed")]
