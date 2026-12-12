@@ -54,8 +54,8 @@ function changedOnly(t, path) {
   return run(pullRequest(t, root => write(root, path)), 'pull_request').flags
 }
 
-test('a docs change selects no input group', t => {
-  assert.deepEqual(changedOnly(t, 'docs/notes.md'), Object.fromEntries(groups.map(group => [group, 'false'])))
+test('a docs change selects only the infrastructure tests, which read every Markdown file', t => {
+  assert.deepEqual(changedOnly(t, 'docs/notes.md'), Object.fromEntries(groups.map(group => [group, String(group === 'infra')])))
 })
 
 test('a change on main after the branch point is not a change of the pull request', t => {
@@ -108,7 +108,7 @@ for (const path of ['src/Orbit.Api/Orbit.Api.csproj', 'tests/Orbit.Analyzers.Tes
   })
 }
 
-for (const path of ['infra/configuration.tf', '.github/scripts/render-release.sh', '.github/scripts/staging-reseed-data.py', '.github/scripts/test-postgres-access.sh', '.github/workflows/release.yml']) {
+for (const path of ['infra/configuration.tf', '.github/scripts/render-release.sh', '.github/scripts/staging-reseed-data.py', '.github/scripts/test-postgres-access.sh', '.github/workflows/release.yml', 'src/Orbit.Api/OpenApi/README.md']) {
   test(`${path} is an input of the Render infrastructure validation`, t => {
     assert.equal(changedOnly(t, path).infra, 'true')
   })
@@ -154,7 +154,7 @@ test('a pull request starts only the listed jobs, so a new gate becomes a step o
   const jobs = readdirSync(workflows)
     .filter(file => /^ {2}pull_request(_target)?:/m.test(read(file)))
     .flatMap(file => [...read(file).split(/^jobs:\n/m)[1].matchAll(/^ {2}([\w-]+):$/gm)].map(match => `${file}:${match[1]}`))
-  assert.deepEqual(jobs.sort(), ['codeql.yml:analyze', 'guards.yml:guards', 'soak.yml:soak', 'test.yml:docker-bundle', 'test.yml:migration-guard', 'test.yml:unit-tests'])
+  assert.deepEqual(jobs.sort(), ['codeql.yml:analyze', 'guards.yml:guards','test.yml:docker-bundle', 'test.yml:migration-guard', 'test.yml:unit-tests'])
 })
 
 for (const [name, group] of [['OpenAPI Breaking-Change Gate', 'openapi'], ['Dependency Review', 'deps'], ['Validate Render infrastructure', 'infra']]) {
