@@ -15,7 +15,7 @@ export function readRecord() {
 }
 
 export function listMarkdownFiles(root = repositoryRoot) {
-  return execFileSync('git', ['ls-files', '*.md'], { cwd: root, encoding: 'utf8' })
+  return execFileSync('/usr/bin/git', ['ls-files', '*.md'], { cwd: root, encoding: 'utf8' })
     .split('\n')
     .filter(file => file && !file.startsWith(fixtureDirectory))
 }
