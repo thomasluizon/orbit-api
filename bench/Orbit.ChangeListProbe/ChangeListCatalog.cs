@@ -36,14 +36,14 @@ public sealed record ProbeCatalog(string Shape, string Client, IReadOnlyDictiona
 
 /// <summary>
 /// Builds the real tool declarations of the first chat request through the turn handler and the SDK conversion of the API,
-/// for a client catalog (<c>legacy</c>, <c>composition</c> or <c>offers</c>) and a declaration shape of the
-/// <c>ai_change_plan</c> path. A null shape is the old path. No request leaves the process.
+/// for a client catalog (<c>legacy</c>, <c>composition</c> or <c>offers</c>), on the <c>ai_change_plan</c> path or on the
+/// old path. No request leaves the process.
 /// </summary>
 public static class ChangeListCatalogs
 {
     public static readonly string[] Clients = ["legacy", "composition", "offers"];
 
-    public static async Task<ProbeCatalog> BuildAsync(ChangeDeclarationShape? shape, string client)
+    public static async Task<ProbeCatalog> BuildAsync(bool changePlan, string client)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
         foreach (var name in new[] { "AddAiPlatformServices", "AddAiChatTools" })
@@ -75,13 +75,13 @@ public static class ChangeListCatalogs
             Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), pending,
             Substitute.For<IPendingOperationChangePreviewer>());
         var handler = new ProcessUserChatCommandHandler(data, new(intent, registry, Substitute.For<ISystemPromptBuilder>(),
-                Substitute.For<IAgentCatalogService>(), shape ?? ChangeDeclarationShape.Kinds), execution,
+                Substitute.For<IAgentCatalogService>()), execution,
             NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(),
             Substitute.For<IContentModerationService>());
         var handlerType = typeof(ProcessUserChatCommandHandler);
         var todayFacts = Activator.CreateInstance(handlerType.Assembly.GetType("Orbit.Application.Chat.HabitTodaySnapshot", true)!,
             new object?[] { new HashSet<Guid>(), new HashSet<Guid>(), new HashSet<Guid>(), null });
-        string[] flags = shape is null ? [FeatureFlagKeys.AiBlockFirst] : [FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiChangePlan];
+        string[] flags = changePlan ? [FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiChangePlan] : [FeatureFlagKeys.AiBlockFirst];
         var context = Activator.CreateInstance(handlerType.GetNestedType("ChatContext", BindingFlags.NonPublic)!,
             new object?[] { Array.Empty<Habit>(), new List<Habit>(), new List<Habit>(), false, null, null, true,
                 Array.Empty<Goal>(), Array.Empty<Tag>(), Array.Empty<string>(), flags, DateOnly.MinValue, todayFacts, 0L });
@@ -95,7 +95,7 @@ public static class ChangeListCatalogs
             .Invoke(handler, [request, context, null, new AiTurnTelemetry(), state, CancellationToken.None])!;
         var catalog = (IDictionary<string, ResponseTool>)typeof(AiIntentService)
             .GetMethod("BuildToolCatalog", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [captured!.ToolDeclarations])!;
-        return new ProbeCatalog(shape?.ToString().ToLowerInvariant() ?? "old", client,
+        return new ProbeCatalog(changePlan ? "kinds" : "old", client,
             catalog.ToDictionary(pair => pair.Key, pair => (FunctionTool)pair.Value, StringComparer.Ordinal));
     }
 

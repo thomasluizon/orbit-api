@@ -35,19 +35,13 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
 
     private static readonly string[] MergedForms = ["create_habit", "create_sub_habit", "delete_habit", "log_habit", "skip_habit"];
 
-    public static TheoryData<ChangeDeclarationShape, string> Catalogs()
-    {
-        var data = new TheoryData<ChangeDeclarationShape, string>();
-        foreach (var client in ChangeListCatalogs.Clients)
-            data.Add(ChangeDeclarationShape.Kinds, client);
-        return data;
-    }
+    public static TheoryData<string> Catalogs() => [.. ChangeListCatalogs.Clients];
 
     [Theory]
     [MemberData(nameof(Catalogs))]
-    public async Task EachShapeAndCatalog_StaysWithinTheDepthLimitAndTheSchemaStringBudget(ChangeDeclarationShape shape, string client)
+    public async Task EachCatalog_StaysWithinTheDepthLimitAndTheSchemaStringBudget(string client)
     {
-        var catalog = await ChangeListCatalogs.BuildAsync(shape, client);
+        var catalog = await ChangeListCatalogs.BuildAsync(true, client);
         var parameters = catalog.Parameters().ToArray();
         var size = parameters.Sum(tool => ChangeListCatalogs.SchemaStringLength(tool.Parameters));
         var depth = parameters.Max(tool => ChangeListCatalogs.ObjectDepth(tool.Parameters));
@@ -66,7 +60,7 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
         }
         var names = catalog.Tools.Keys.ToArray();
         names.Should().NotContain(PlanToolDeclaration.Name).And.NotContain(MergedForms);
-        names.Should().Contain(Kinds).And.NotContain(ChangeDeclarations.WrapperName);
+        names.Should().Contain(Kinds);
         completion.Should().Be(Kinds.Length);
     }
 
@@ -90,9 +84,9 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
     /// </summary>
     [Theory]
     [MemberData(nameof(Catalogs))]
-    public async Task EachShapeAndCatalog_MatchesThePinnedSchemaBaseline(ChangeDeclarationShape shape, string client)
+    public async Task EachCatalog_MatchesThePinnedSchemaBaseline(string client)
     {
-        var catalog = await ChangeListCatalogs.BuildAsync(shape, client);
+        var catalog = await ChangeListCatalogs.BuildAsync(true, client);
         var current = catalog.Parameters().OrderBy(tool => tool.Name, StringComparer.Ordinal).ToDictionary(tool => tool.Name,
             tool => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(tool.Parameters)))), StringComparer.Ordinal);
@@ -144,7 +138,7 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
     [InlineData("offers")]
     public async Task TheOldPath_StillDeclaresPresentPlanAndEachWriteTool(string client)
     {
-        var catalog = await ChangeListCatalogs.BuildAsync(null, client);
+        var catalog = await ChangeListCatalogs.BuildAsync(false, client);
         var parameters = catalog.Parameters().ToArray();
         output.WriteLine($"old/{client}: tools={catalog.Tools.Count} tokens={O200kTokenCounter.Shared.CountTokens(catalog.ToolsJson)} "
             + $"S={parameters.Sum(tool => ChangeListCatalogs.SchemaStringLength(tool.Parameters))} "
@@ -153,8 +147,7 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
             + $"suggested_fields={parameters.Sum(tool => ChangeListCatalogs.CountProperty(tool.Parameters, ProactiveProposal.Argument))} "
             + $"orbit_dismissed_offer_keys={parameters.Sum(tool => ChangeListCatalogs.CountProperty(tool.Parameters, "orbit_dismissed_offer_keys"))}");
 
-        catalog.Tools.Keys.Should().Contain(PlanToolDeclaration.Name).And.Contain(Kinds).And.Contain(MergedForms)
-            .And.NotContain(ChangeDeclarations.WrapperName);
+        catalog.Tools.Keys.Should().Contain(PlanToolDeclaration.Name).And.Contain(Kinds).And.Contain(MergedForms);
     }
 
     [Fact]
