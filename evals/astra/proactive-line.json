@@ -1,0 +1,13 @@
+{
+  "about": "Ticket 2241: weekly and morning Hoje lines in en and pt-BR. ProactiveLineEvalTests replays each case against the real Template and the real number guard, with no provider call. Both lines must name a real fact, hold one sentence and stay at most 140 characters.",
+  "cases": [
+    { "id": "weekly-pt-BR", "language": "pt-BR", "facts": { "trigger": "WeeklyReview", "habitTitles": ["Water", "Read"], "periodFrom": "2030-10-07", "periodTo": "2030-10-13", "totalCompletions": 12, "totalScheduled": 20, "badHabitSlips": 0, "previousCompletions": 9, "weekHabits": [{ "done": 3, "scheduled": 7, "previousDone": 6 }, { "done": 7, "scheduled": 7, "previousDone": 2 }] },
+      "modelLine": "Sua {{habit:0|água}} caiu de 6 para 3 dias na semana de 7 a 13 de outubro.", "factsNamed": ["água", "6"] },
+    { "id": "weekly-en", "language": "en", "facts": { "trigger": "WeeklyReview", "habitTitles": ["Water", "Read"], "periodFrom": "2030-10-07", "periodTo": "2030-10-13", "totalCompletions": 12, "totalScheduled": 20, "badHabitSlips": 0, "previousCompletions": 9, "weekHabits": [{ "done": 3, "scheduled": 7, "previousDone": 6 }, { "done": 7, "scheduled": 7, "previousDone": 2 }] },
+      "modelLine": "Your {{habit:1|reading}} held at 7 of 7 days this week, up from 2, so keep it going.", "factsNamed": ["reading", "7"] },
+    { "id": "morning-pt-BR", "language": "pt-BR", "facts": { "trigger": "MorningPlan", "habitTitles": ["Water - 2L", "Update LinkedIn profile"], "habitCount": 2 },
+      "modelLine": "Para a manhã, comece com {{habit:0|seus 2 litros de água}} e depois {{habit:1|atualizar o perfil do LinkedIn}}.", "factsNamed": ["água", "LinkedIn"] },
+    { "id": "morning-en", "language": "en", "facts": { "trigger": "MorningPlan", "habitTitles": ["Read", "Stretch"], "habitCount": 2 },
+      "modelLine": "This morning, start with {{habit:0|your reading}} and then {{habit:1|a quick stretch}}.", "factsNamed": ["reading", "stretch"] }
+  ]
+}

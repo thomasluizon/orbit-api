@@ -724,12 +724,12 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         text.Should().NotContain(facts.HabitTitles[^1]);
     }
 
-    private static AiProactiveCheckinMessageService.ProactiveLine Line(string? text, ProactiveFacts facts) => new(text,
+    internal static AiProactiveCheckinMessageService.ProactiveLine Line(string? text, ProactiveFacts facts) => new(text,
         facts.HabitTitles.Where((_, index) => text is not null && System.Text.RegularExpressions.Regex.IsMatch(text,
             @"\{\{habit:" + index.ToString(CultureInfo.InvariantCulture) + @"[|}]")).ToArray(),
         facts.GoalTitle is not null && text?.Contains("{{goal}}", StringComparison.Ordinal) == true ? [facts.GoalTitle] : []);
 
-    private static AiProactiveCheckinMessageService Service(string? text,
+    internal static AiProactiveCheckinMessageService Service(string? text,
         AiProactiveCheckinMessageService.ProactiveLine? line = null, Action<string>? captureRequest = null, bool fail = false)
     {
         var client = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
@@ -848,35 +848,6 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         if (locale == "pt-BR") text.Should().NotContainAny("Last week", "choose", "This morning", "With ");
     }
 
-    public static TheoryData<string, ProactiveFacts, string, string, string> ProactiveLineCases => new()
-    {
-        { "pt-BR", Weekly() with { HabitTitles = ["Water", "Read"], WeekHabits = [new(3, 7, 6), new(7, 7, 2)], PeriodFrom = new(2030, 10, 7), PeriodTo = new(2030, 10, 13) },
-            "Sua {{habit:0|água}} caiu de 6 para 3 dias na semana de 7 a 13 de outubro.", "água", "6" },
-        { "en", Weekly() with { WeekHabits = [new(3, 7, 6), new(7, 7, 2)] },
-            "Your {{habit:1|reading}} held at 7 of 7 days this week, up from 2, so keep it going.", "reading", "7" },
-        { "pt-BR", new(ProactiveTrigger.MorningPlan, ["Water - 2L", "Update LinkedIn profile"], HabitCount: 2),
-            "Para a manhã, comece com {{habit:0|seus 2 litros de água}} e depois {{habit:1|atualizar o perfil do LinkedIn}}.", "água", "LinkedIn" },
-        { "en", new(ProactiveTrigger.MorningPlan, ["Read", "Stretch"], HabitCount: 2),
-            "This morning, start with {{habit:0|your reading}} and then {{habit:1|a quick stretch}}.", "reading", "stretch" }
-    };
-
-    [Theory]
-    [MemberData(nameof(ProactiveLineCases))]
-    public async Task ProactiveLineEval_NamesARealFactInOneSentenceOfAtMost140Characters(string language, ProactiveFacts facts, string modelLine, string name, string other)
-    {
-        var template = AiProactiveCheckinMessageService.Template(facts, language).Text;
-        var accepted = (await Service(modelLine, line: Line(modelLine, facts)).GenerateAsync(facts, language, facts.HabitTitles.ToList(), default)).Text;
-
-        accepted.Should().NotBe(template);
-        foreach (var text in new[] { template, accepted })
-        {
-            text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
-            System.Text.RegularExpressions.Regex.Matches(text, @"[.!?](?:\s|$)").Should().HaveCount(1);
-        }
-        (template.Any(char.IsDigit) || facts.HabitTitles.Any(template.Contains)).Should().BeTrue();
-        (accepted.Contains(name) || accepted.Contains(other)).Should().BeTrue();
-    }
-
     [Theory]
     [InlineData("pt-BR", "Sua {{habit:0|água}} caiu de 6 para 3 dias na semana de 7 a 13 de outubro.", "Sua água caiu de 6 para 3 dias na semana de 7 a 13 de outubro.")]
     [InlineData("pt-BR", "Seu {{habit:1|hábito de leitura}} foi a 7 de 7 dias; mantenha-o.", "Seu hábito de leitura foi a 7 de 7 dias; mantenha-o.")]
@@ -906,4 +877,37 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     [InlineData("pt-BR", "Retomar um hábito")]
     public void RestartTemplate_LabelsARealMissAsGettingBack(string locale, string expectedLabel) =>
         AiProactiveCheckinMessageService.Template(Facts(ProactiveTrigger.RestartAfterMiss), locale).ActionLabel.Should().Be(expectedLabel);
+}
+
+/// <summary>Replays <c>evals/astra/proactive-line.json</c> against the real template and the real guard, with no provider call.</summary>
+public sealed class ProactiveLineEvalTests
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+
+    private static JsonElement[] Cases() => [.. JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+        "Fixtures", "AstraDates", "proactive-line.json"))).RootElement.GetProperty("cases").EnumerateArray()];
+
+    public static TheoryData<string> CaseIds => [.. Cases().Select(c => c.GetProperty("id").GetString()!)];
+
+    [Theory]
+    [MemberData(nameof(CaseIds))]
+    public async Task Case_NamesARealFactInOneSentenceOfAtMost140Characters(string id)
+    {
+        var eval = Cases().Single(c => c.GetProperty("id").GetString() == id);
+        var language = eval.GetProperty("language").GetString()!;
+        var facts = eval.GetProperty("facts").Deserialize<ProactiveFacts>(Json)!;
+        var modelLine = eval.GetProperty("modelLine").GetString()!;
+        var template = AiProactiveCheckinMessageService.Template(facts, language).Text;
+        var service = AiProactiveCheckinMessageServiceTests.Service(modelLine, line: AiProactiveCheckinMessageServiceTests.Line(modelLine, facts));
+        var accepted = (await service.GenerateAsync(facts, language, facts.HabitTitles.ToList(), default)).Text;
+
+        accepted.Should().NotBe(template, "the real guard accepts the model line");
+        foreach (var text in new[] { template, accepted })
+        {
+            text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+            System.Text.RegularExpressions.Regex.Matches(text, @"[.!?](?:\s|$)").Should().HaveCount(1);
+        }
+        (template.Any(char.IsDigit) || facts.HabitTitles.Any(template.Contains)).Should().BeTrue("the template names a fact");
+        eval.GetProperty("factsNamed").EnumerateArray().Any(f => accepted.Contains(f.GetString()!)).Should().BeTrue("the model line names a fact");
+    }
 }
