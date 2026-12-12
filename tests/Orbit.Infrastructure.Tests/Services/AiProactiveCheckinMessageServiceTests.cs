@@ -782,6 +782,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
     [Theory]
     [InlineData("en", "Learn", "For the goal \u201cLearn\u201d, choose a smaller next step that fits your day.", "Look at my goal \"Learn\" and help me choose the next step based on its current progress.")]
+    [InlineData("en", "Learn\tfast", "For the goal \u201cLearn fast\u201d, choose a smaller next step that fits your day.", "Look at my goal \"Learn\tfast\" and help me choose the next step based on its current progress.")]
     [InlineData("en", " ", "For your goal, choose a smaller next step that fits your day.", "Look at my goal and help me choose the next step based on its current progress.")]
     [InlineData("pt-BR", null, "Para sua meta, escolha um próximo passo menor que caiba no seu dia.", "Veja minha meta e me ajude a escolher o próximo passo com base no progresso atual.")]
     public void GoalTemplate_NamesTheGoalAndNeverItsId(string locale, string? title, string expectedText, string expectedPrompt)
@@ -795,16 +796,82 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         message.ActionPrompt.Should().Be(expectedPrompt).And.NotContain(goalId.ToString());
     }
 
+    private static ProactiveFacts Weekly(int? previous = 9, int done = 12, int scheduled = 20) => new(ProactiveTrigger.WeeklyReview,
+        ["Water", "Read"], PeriodFrom: new(2030, 10, 7), PeriodTo: new(2030, 10, 13), TotalCompletions: done,
+        TotalScheduled: scheduled, BadHabitSlips: 0, PreviousCompletions: previous);
+
     [Theory]
-    [InlineData("en", "Look back at last week and choose what to keep or adjust.", "Show my weekly retrospective from October 7 to October 13.")]
-    [InlineData("pt-BR", "Olhe a semana passada e escolha o que manter ou ajustar.", "Mostre minha retrospectiva da semana de 7 de outubro a 13 de outubro.")]
-    public void WeeklyTemplate_ShowsNoTallyAndReadableDates(string locale, string expectedText, string expectedPrompt)
+    [InlineData("en", 9, 12, 20, "Last week: 12 of 20 planned completions, against 9 the week before; choose what to keep or adjust.")]
+    [InlineData("pt-BR", 9, 12, 20, "Semana passada: 12 de 20 conclusões previstas, contra 9 na anterior; escolha o que manter ou ajustar.")]
+    [InlineData("pt-BR", null, 1, 1, "Semana passada: 1 de 1 conclusão prevista; escolha o que manter ou ajustar.")]
+    [InlineData("en", null, 0, 1, "Last week: 0 of 1 planned completion; choose what to keep or adjust.")]
+    public void WeeklyTemplate_NamesTheCountsAndTheChangeFromTheWeekBefore(string locale, int? previous, int done, int scheduled, string expected) =>
+        AiProactiveCheckinMessageService.Template(Weekly(previous, done, scheduled), locale).Text.Should().Be(expected);
+
+    [Theory]
+    [InlineData("en", 10, 7, "From October 7 to October 13, choose what to keep or adjust.", "Show my weekly retrospective from October 7 to October 13.")]
+    [InlineData("pt-BR", 10, 7, "Reveja a semana de 7 a 13 de outubro e escolha o que manter ou ajustar.", "Mostre minha retrospectiva da semana de 7 de outubro a 13 de outubro.")]
+    [InlineData("pt-BR", 9, 30, "Reveja a semana de 30 de setembro a 6 de outubro e escolha o que manter ou ajustar.", "Mostre minha retrospectiva da semana de 30 de setembro a 6 de outubro.")]
+    public void WeeklyTemplate_WithoutCountsNamesTheDays(string locale, int month, int day, string expectedText, string expectedPrompt)
     {
-        var message = AiProactiveCheckinMessageService.Template(Facts(ProactiveTrigger.WeeklyReview), locale);
+        var from = new DateOnly(2030, month, day);
+        var facts = new ProactiveFacts(ProactiveTrigger.WeeklyReview, [], PeriodFrom: from, PeriodTo: from.AddDays(6));
+
+        var message = AiProactiveCheckinMessageService.Template(facts, locale);
 
         message.Text.Should().Be(expectedText);
         message.ActionPrompt.Should().Be(expectedPrompt);
     }
+
+    private static ProactiveFacts Restart(bool miss) => new(ProactiveTrigger.RestartAfterMiss, [], HabitCount: 3,
+        HadScheduledHabitsYesterday: miss, HadPositiveLogsYesterday: !miss, HadRecentActivity: miss);
+
+    public static TheoryData<ProactiveFacts, string, string> EveryTemplateBranch => new()
+    {
+        { Restart(true), "en", "This morning, choose a starting point: 3 habits; no need to make up for yesterday." },
+        { Restart(true), "pt-BR", "Hoje de manhã, comece pelo que cabe: 3 hábitos; sem precisar compensar ontem." },
+        { Restart(false), "en", "This morning, choose a starting point: 3 habits." },
+        { Restart(false), "pt-BR", "Hoje de manhã, escolha por onde começar: 3 hábitos." },
+        { new(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1), "en", "Choose what fits tonight: \u201cRead\u201d." },
+        { new(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1), "pt-BR", "Hoje à noite, escolha o que cabe: \u201cRead\u201d." },
+        { new(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: 4), "en", "With 4 events today, choose a gap before fitting in a habit." },
+        { new(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: 4), "pt-BR", "Com 4 eventos hoje, escolha um intervalo antes de encaixar um hábito." },
+        { new(ProactiveTrigger.GoalBehind, [], GoalTitle: "Learn"), "en", "For the goal \u201cLearn\u201d, choose a smaller next step that fits your day." },
+        { new(ProactiveTrigger.GoalBehind, [], GoalTitle: "Learn"), "pt-BR", "Para a meta \u201cLearn\u201d, escolha um próximo passo menor que caiba no seu dia." },
+        { Weekly(), "en", "Last week: 12 of 20 planned completions, against 9 the week before; choose what to keep or adjust." },
+        { Weekly(), "pt-BR", "Semana passada: 12 de 20 conclusões previstas, contra 9 na anterior; escolha o que manter ou ajustar." },
+        { new(ProactiveTrigger.MorningPlan, ["Read", "Run"], HabitCount: 2), "en", "This morning, choose your starting point: \u201cRead\u201d and 1 more." },
+        { new(ProactiveTrigger.MorningPlan, ["Read", "Run"], HabitCount: 2), "pt-BR", "Para começar a manhã, escolha o que cabe: \u201cRead\u201d e mais 1." }
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryTemplateBranch))]
+    public void EveryTemplateBranch_NamesARealFactInTheAppLanguage(ProactiveFacts facts, string locale, string expected)
+    {
+        var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
+
+        text.Should().Be(expected);
+        text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+    }
+
+    [Theory]
+    [InlineData("en", "For the goal \u201cRun every long run")]
+    [InlineData("pt-BR", "Para a meta \u201cRun every long run")]
+    public void GoalTemplate_ShortensALongTitleInsteadOfDroppingIt(string locale, string start)
+    {
+        var title = "Run every long run of the marathon training block " + new string('x', 150);
+        var facts = new ProactiveFacts(ProactiveTrigger.GoalBehind, [], GoalTitle: title);
+
+        var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
+
+        text.Should().StartWith(start).And.Contain("\u2026\u201d");
+        text.Length.Should().Be(ProactiveRules.MaxTextLength);
+    }
+
+    [Fact]
+    public void BuildPrompt_WithholdsTheWeeklyHighlightTitlesUntilThePromptExplainsThem() =>
+        AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.WeeklyReview, ["Marimba"],
+            TotalCompletions: 3, TotalScheduled: 7, WeekHabits: [new(3, 7, 7)]), "en").Should().NotContain("Marimba");
 
     [Theory]
     [InlineData("en", "Get back to a habit")]

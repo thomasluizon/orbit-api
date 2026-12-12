@@ -363,7 +363,8 @@ public static partial class ServiceCollectionExtensions
             .WithTools<ChecklistTemplateTools>()
             .WithTools<FeatureTools>()
             .WithTools<FeatureFlagTools>()
-            .WithFeatureFlagAccess();
+            .WithFeatureFlagAccess()
+            .WithRequiredArgumentCheck();
     }
 
     internal static void AddApiPipeline(WebApplicationBuilder builder)

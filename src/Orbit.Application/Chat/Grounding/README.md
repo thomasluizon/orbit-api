@@ -6,6 +6,9 @@ with `ViolationKind`, `Claim`, `Location`, `UserId`, `CorrelationId`, and `Enfor
 Successful tool results from all rounds supply the fact set. Failed calls, tool arguments,
 prompt indexes, and prior turns do not supply facts.
 
+On a card answer turn, a name that the person gave in the answer also passes: the free text and
+the selected labels. Card titles, prompts, and unselected options do not supply names.
+
 `ChatResponse.GroundingFacts` exposes normalized facts and their tool name and call ID to
 in-process evaluation callers. It is excluded from JSON, so the mobile contract is unchanged.
 `GroundednessCheckerTests` call `TurnFactSet.FromToolResults` and `GroundednessChecker.Check` directly.

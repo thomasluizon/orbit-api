@@ -111,7 +111,7 @@ public class AiDateInterpretationServiceTests
     {
         var handler = new ResponseHandler("unused", wait: true);
         using var cancellation = new CancellationTokenSource();
-        var service = Build(handler);
+        var service = Build(handler, completionTimeout: TimeSpan.FromMilliseconds(200));
         var task = service.InterpretAsync(UserId, DateInterpretationInput.Create("next holiday", "en").Value,
             Reference, TimeZoneInfo.Utc, cancellation.Token);
         if (callerCancellation)
@@ -135,7 +135,7 @@ public class AiDateInterpretationServiceTests
         result.ErrorCode.Should().Be(ErrorMessages.AiUnavailable.Code);
     }
 
-    private static AiDateInterpretationService Build(ResponseHandler handler, IAiDailyBudget? budget = null)
+    private static AiDateInterpretationService Build(ResponseHandler handler, IAiDailyBudget? budget = null, TimeSpan? completionTimeout = null)
     {
         var sdk = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
         {
@@ -144,7 +144,7 @@ public class AiDateInterpretationServiceTests
             RetryPolicy = new ClientRetryPolicy(0)
         });
         var inner = new AiCompletionClient(sdk, NullLogger<AiCompletionClient>.Instance,
-            Substitute.For<IAiUsageRecorder>(), completionTimeout: TimeSpan.FromMilliseconds(200));
+            Substitute.For<IAiUsageRecorder>(), completionTimeout: completionTimeout ?? TimeSpan.FromSeconds(30));
         var estimates = Substitute.For<IAiRequestCostEstimator>();
         estimates.EstimateMicroDollarsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(1000L);
         var client = new BudgetedAiCompletionClient(inner, budget ?? Substitute.For<IAiDailyBudget>(),

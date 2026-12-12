@@ -15,7 +15,7 @@ namespace Orbit.Api.Mcp.Tools;
 [McpServerToolType]
 public class FeatureFlagTools(IMediator mediator, McpExecutorBridge executorBridge, IServiceProvider services)
 {
-    [McpServerTool(Name = FeatureFlagActions.ToolName), Description("Manage feature flags. Actions: list, create, enable_for_accounts, disable_for_accounts, enable_for_everyone, disable_for_everyone. Administrator only.")]
+    [McpServerTool(Name = FeatureFlagActions.ToolName), Description("Manage feature flags. Actions: list, create, enable_for_accounts, disable_for_accounts, enable_for_everyone, disable_for_everyone. Administrator only." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> ManageFeatureFlags(
         ClaimsPrincipal user,
         [Description("Action to perform")] string action,

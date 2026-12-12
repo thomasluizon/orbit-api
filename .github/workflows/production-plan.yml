@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::713285551626:role/orbit-production-plan
           aws-region: us-east-2
@@ -80,3 +80,19 @@ jobs:
           terraform -chdir=infra show -json "$plan_dir/production.plan" | node infra/check-web-plan.mjs
           terraform -chdir=infra show -json "$plan_dir/production.plan" | node infra/check-production-plan.mjs
           echo 'Production plan contains no guarded changes or drift.' >> "$GITHUB_STEP_SUMMARY"
+
+  agent-search:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check that Search for Agents answers with Markdown
+        run: node infra/check-agent-search.mjs

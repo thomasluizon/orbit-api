@@ -12,6 +12,7 @@ locals {
       name    = "@"
       type    = "CNAME"
       content = var.dns_apex_target
+      proxied = true
     }
     api_cname = {
       name    = "api.useorbit.org"
@@ -100,7 +101,7 @@ resource "cloudflare_dns_record" "existing" {
   content  = each.value.content
   priority = try(each.value.priority, null)
   ttl      = 1
-  proxied  = false
+  proxied  = try(each.value.proxied, false)
 }
 
 resource "cloudflare_dns_record" "staging" {
@@ -112,6 +113,18 @@ resource "cloudflare_dns_record" "staging" {
   content = each.value.content
   ttl     = 1
   proxied = try(each.value.proxied, false)
+}
+
+resource "cloudflare_zone_setting" "search_for_agents" {
+  zone_id    = cloudflare_zone.orbit.id
+  setting_id = "search_for_agents"
+  value      = "on"
+}
+
+resource "cloudflare_zone_setting" "email_obfuscation" {
+  zone_id    = cloudflare_zone.orbit.id
+  setting_id = "email_obfuscation"
+  value      = "off"
 }
 
 resource "cloudflare_turnstile_widget" "orbit" {

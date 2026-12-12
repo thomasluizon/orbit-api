@@ -47,7 +47,7 @@ for (const address of [...generated.resource_changes.map(item => item.address), 
  */
 const imageSource = (digest, tag) => ({
   docker: null,
-  image: { digest, image_url: 'ghcr.io/thomasluizon/orbit-api', registry_credential_id: null, tag },
+  image: { digest, image_url: 'ghcr.io/orbit-habits/orbit-api', registry_credential_id: null, tag },
   native_runtime: null,
 })
 const imageDrift = (address, mutate = () => {}) => {

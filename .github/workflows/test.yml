@@ -186,10 +186,16 @@ jobs:
         continue-on-error: true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: |
+          if [ -z "$SONAR_PROJECT_KEY" ] || [ -z "$SONAR_ORGANIZATION" ]; then
+            echo "::error::SonarCloud scan not started. Set the repository variables SONAR_PROJECT_KEY and SONAR_ORGANIZATION."
+            exit 1
+          fi
           dotnet sonarscanner begin \
-            /k:"${{ vars.SONAR_PROJECT_KEY || 'thomasluizon_orbit-api' }}" \
-            /o:"${{ vars.SONAR_ORGANIZATION || 'thomasluizon' }}" \
+            /k:"${SONAR_PROJECT_KEY}" \
+            /o:"${SONAR_ORGANIZATION}" \
             /d:sonar.token="${SONAR_TOKEN}" \
             /d:sonar.cs.opencover.reportsPaths="**/coverage.opencover.xml" \
             /d:sonar.javascript.lcov.reportPaths="coverage/infra.lcov" \
@@ -268,7 +274,7 @@ jobs:
           key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
 
   # orbit-drive parks a barrier failure for the owner only under this job name and step name. The job starts only after that failure.
-  # https://github.com/thomasluizon/orbit-ui-mobile/blob/main/tools/lib/github.mjs
+  # https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs
   migration-guard:
     name: Guard Migrations
     needs: unit-tests

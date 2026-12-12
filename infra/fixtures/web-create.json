@@ -17,7 +17,7 @@
             "docker": null,
             "image": {
               "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-              "image_url": "ghcr.io/thomasluizon/orbit-web",
+              "image_url": "ghcr.io/orbit-habits/orbit-web",
               "registry_credential_id": null
             },
             "native_runtime": null

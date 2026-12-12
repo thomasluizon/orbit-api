@@ -130,7 +130,7 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "delete_goal"), Description("Delete a goal by ID.")]
+    [McpServerTool(Name = "delete_goal", Destructive = true), Description("Delete a goal by ID." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteGoal(
         ClaimsPrincipal user,
         [Description("The goal ID (GUID)")] string goalId,

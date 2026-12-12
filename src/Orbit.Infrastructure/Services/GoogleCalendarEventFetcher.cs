@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Configuration;
 using Google.Apis.Calendar.v3.Data;
 using Microsoft.Extensions.Logging;
@@ -11,18 +11,41 @@ namespace Orbit.Infrastructure.Services;
 
 internal sealed partial class GoogleCalendarEventFetcher(
     IGoogleCalendarApi api,
-    ILogger<GoogleCalendarEventFetcher> logger, IConfiguration? configuration = null) : ICalendarEventFetcher, IDisposable
+    ILogger<GoogleCalendarEventFetcher> logger, IConfiguration? configuration = null,
+    TimeProvider? clock = null) : ICalendarEventFetcher, IDisposable
 {
+    private const int MaxRateLimitRetries = 6;
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(32);
     private readonly SemaphoreSlim _requests = new(Math.Clamp(configuration?.GetValue("CalendarSync:FetchParallelism", 4) ?? 4, 1, 8));
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public void Dispose() => _requests.Dispose();
 
+    /// <summary>
+    /// Runs one Google call under the shared cap. A per-user rate limit (403 rateLimitExceeded or
+    /// userRateLimitExceeded, or any 429) is retried with truncated exponential backoff and jitter, as
+    /// Google's error guide says. When the token ends during a wait, the last Google error is thrown.
+    /// </summary>
     private async Task<T> RequestAsync<T>(Func<Task<T>> operation, CancellationToken ct)
     {
-        await _requests.WaitAsync(ct);
-        try { return await operation(); }
-        finally { _requests.Release(); }
+        for (var attempt = 0; ; attempt++)
+        {
+            Google.GoogleApiException limited;
+            await _requests.WaitAsync(ct);
+            try { return await operation(); }
+            catch (Google.GoogleApiException ex) when (attempt < MaxRateLimitRetries && IsRateLimited(ex)) { limited = ex; }
+            finally { _requests.Release(); }
+
+            var wait = TimeSpan.FromSeconds(Math.Pow(2, attempt)) + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 1001));
+            try { await Task.Delay(wait < MaxBackoff ? wait : MaxBackoff, _clock, ct); }
+            catch (OperationCanceledException) { ExceptionDispatchInfo.Throw(limited); }
+        }
     }
+
+    private static bool IsRateLimited(Google.GoogleApiException ex)
+        => ex.HttpStatusCode == System.Net.HttpStatusCode.TooManyRequests
+            || (ex.HttpStatusCode == System.Net.HttpStatusCode.Forbidden
+                && ex.Error?.Errors?.Any(error => error.Reason is "rateLimitExceeded" or "userRateLimitExceeded") == true);
 
     public async Task<List<CalendarEventItem>> FetchAsync(
         string accessToken,
@@ -30,9 +53,21 @@ internal sealed partial class GoogleCalendarEventFetcher(
         DateTime? updatedMin,
         CancellationToken ct, CalendarReadWindow? window = null)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(configuration?.GetValue("CalendarSync:FetchDeadlineSeconds", 90) ?? 90, 1, 300)));
+        using var timer = new CancellationTokenSource(
+            TimeSpan.FromSeconds(Math.Clamp(configuration?.GetValue("CalendarSync:FetchDeadlineSeconds", 90) ?? 90, 1, 300)), _clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
         ct = deadline.Token;
+        try { return await FetchTargets(accessToken, selectedCalendarIds, updatedMin, ct, window); }
+        catch (OperationCanceledException ex) when (timer.IsCancellationRequested)
+        {
+            throw new CalendarProviderException(CalendarFetchErrorKind.Transient, null,
+                "The calendar read passed its deadline.", ex);
+        }
+    }
+
+    private async Task<List<CalendarEventItem>> FetchTargets(string accessToken,
+        IReadOnlyCollection<string>? selectedCalendarIds, DateTime? updatedMin, CancellationToken ct, CalendarReadWindow? window)
+    {
         var calendars = await ListCalendarEntries(accessToken, ct);
         var targets = SelectTargetCalendars(calendars, selectedCalendarIds);
 
@@ -93,7 +128,7 @@ internal sealed partial class GoogleCalendarEventFetcher(
         {
             events = await RequestAsync(() => api.ListEventsAsync(accessToken, calendar.Id, updatedMin, ct, window), ct);
         }
-        catch (Google.GoogleApiException ex) when (ClassifyGoogleError(ex) != CalendarFetchErrorKind.Transient)
+        catch (Google.GoogleApiException ex) when (ClassifyGoogleError(ex) != CalendarFetchErrorKind.Transient || IsRateLimited(ex))
         {
             throw ToProviderException(ex);
         }
@@ -106,19 +141,65 @@ internal sealed partial class GoogleCalendarEventFetcher(
             return [];
         }
 
-        return await MapCalendarEvents(accessToken, calendar.Id, calendarName, events, ct);
+        var recurringIds = events.Where(IsListed).Select(ev => ev.RecurringEventId).OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        var masters = recurringIds.Count == 0
+            ? new Dictionary<string, MasterRecurrence>(StringComparer.Ordinal)
+            : await ReadRecurringMasters(accessToken, calendar.Id, recurringIds, ct, window);
+        return MapCalendarEvents(calendar.Id, calendarName, events, masters);
     }
 
-    private async Task<List<CalendarEventItem>> MapCalendarEvents(
-        string accessToken, string calendarId, string calendarName, IReadOnlyList<Event> events, CancellationToken ct)
+    private static bool IsListed(Event ev)
+        => !string.IsNullOrWhiteSpace(ev.Summary)
+            && !string.Equals(ev.Status, "cancelled", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Reads the recurring masters of one calendar with one list call (singleEvents=false) over the same
+    /// window, never one call per series. A listed instance whose master is not in that list fails the
+    /// read as transient, so a series never drops out in silence.
+    /// </summary>
+    private async Task<Dictionary<string, MasterRecurrence>> ReadRecurringMasters(
+        string accessToken, string calendarId, HashSet<string> recurringIds, CancellationToken ct, CalendarReadWindow? window)
+    {
+        IReadOnlyList<Event> listed;
+        try
+        {
+            listed = await RequestAsync(() => api.ListRecurringMastersAsync(accessToken, calendarId, ct, window), ct);
+        }
+        catch (Google.GoogleApiException ex)
+        {
+            throw ToProviderException(ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new CalendarProviderException(CalendarFetchErrorKind.Transient, null,
+                "The recurring masters could not be read.", ex);
+        }
+
+        var masters = new Dictionary<string, MasterRecurrence>(StringComparer.Ordinal);
+        foreach (var master in listed)
+            if (master.Id is not null && master.Recurrence is { Count: > 0 })
+                masters.TryAdd(master.Id, ReadRecurrence(master));
+
+        var missing = recurringIds.Count(id => !masters.ContainsKey(id));
+        if (missing > 0)
+        {
+            LogMastersMissing(logger, calendarId, missing);
+            const string message = "A recurring master is missing from the master list.";
+            throw new CalendarProviderException(CalendarFetchErrorKind.Transient, null, message,
+                new InvalidOperationException(message));
+        }
+
+        return masters;
+    }
+
+    private static List<CalendarEventItem> MapCalendarEvents(
+        string calendarId, string calendarName, IReadOnlyList<Event> events, Dictionary<string, MasterRecurrence> masters)
     {
         var items = new List<CalendarEventItem>();
         var seenRecurringMasters = new HashSet<string>(StringComparer.Ordinal);
-        var masterRecurrenceCache = new MasterCache();
         var expandedOccurrences = events
-            .Where(ev => ev.RecurringEventId is not null
-                && !string.IsNullOrWhiteSpace(ev.Summary)
-                && !string.Equals(ev.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            .Where(ev => ev.RecurringEventId is not null && IsListed(ev))
             .GroupBy(ev => ev.RecurringEventId!, StringComparer.Ordinal)
             .ToDictionary(
                 group => group.Key,
@@ -130,21 +211,14 @@ internal sealed partial class GoogleCalendarEventFetcher(
                     .ToList(),
                 StringComparer.Ordinal);
 
-        var masters = events.Where(ev => ev.RecurringEventId != null && ev.Recurrence == null
-                && !string.IsNullOrWhiteSpace(ev.Summary) && ev.Status != "cancelled")
-            .DistinctBy(ev => ev.RecurringEventId).ToArray();
-        await Parallel.ForEachAsync(masters, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
-            async (ev, token) => { await ResolveRecurrence(accessToken, calendarId, ev, masterRecurrenceCache, token); });
-        if (masterRecurrenceCache.Failures > 0)
-            LogFetchMastersFailed(logger, calendarId, masterRecurrenceCache.Failures);
-
         foreach (var ev in events)
         {
-            if (string.IsNullOrWhiteSpace(ev.Summary)) continue;
-            if (string.Equals(ev.Status, "cancelled", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!IsListed(ev)) continue;
             if (ev.RecurringEventId is { } masterId && !seenRecurringMasters.Add(masterId)) continue;
 
-            var recurrence = await ResolveRecurrence(accessToken, calendarId, ev, masterRecurrenceCache, ct);
+            var recurrence = ev.Recurrence is not null ? ReadRecurrence(ev)
+                : ev.RecurringEventId is { } id ? masters[id]
+                : default;
             var item = MapEvent(ev, calendarId, calendarName, recurrence);
             if (ev.RecurringEventId is { } recurringId
                 && expandedOccurrences.TryGetValue(recurringId, out var occurrences))
@@ -161,12 +235,6 @@ internal sealed partial class GoogleCalendarEventFetcher(
     /// The recurrence facts that live on the master event rather than on an expanded instance: the
     /// rule itself, and the IANA zone the master expands that rule in.
     /// </summary>
-    private sealed class MasterCache
-    {
-        internal readonly ConcurrentDictionary<string, MasterRecurrence> Rows = new(StringComparer.Ordinal);
-        internal int Failures;
-    }
-
     private readonly record struct MasterRecurrence(string? Rule, string? TimeZone);
 
     private static CalendarEventItem MapEvent(
@@ -201,42 +269,6 @@ internal sealed partial class GoogleCalendarEventFetcher(
                     ? ev.OriginalStartTime?.DateTimeDateTimeOffset?.UtcDateTime
                     : ev.Start?.DateTimeDateTimeOffset?.UtcDateTime
         };
-    }
-
-    private async Task<MasterRecurrence> ResolveRecurrence(
-        string accessToken,
-        string calendarId,
-        Event ev,
-        MasterCache masterRecurrenceCache,
-        CancellationToken ct)
-    {
-        if (ev.Recurrence is not null)
-            return ReadRecurrence(ev);
-
-        if (ev.RecurringEventId is null)
-            return default;
-
-        if (masterRecurrenceCache.Rows.TryGetValue(ev.RecurringEventId, out var cached))
-            return cached;
-
-        MasterRecurrence recurrence;
-        try
-        {
-            var master = await RequestAsync(() => api.GetEventAsync(accessToken, calendarId, ev.RecurringEventId, ct), ct);
-            recurrence = ReadRecurrence(master);
-        }
-        catch (Google.GoogleApiException ex) when (ClassifyGoogleError(ex) != CalendarFetchErrorKind.Transient)
-        {
-            throw ToProviderException(ex);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Interlocked.Increment(ref masterRecurrenceCache.Failures);
-            recurrence = default;
-        }
-
-        masterRecurrenceCache.Rows[ev.RecurringEventId] = recurrence;
-        return recurrence;
     }
 
     private static MasterRecurrence ReadRecurrence(Event master)
@@ -330,8 +362,8 @@ internal sealed partial class GoogleCalendarEventFetcher(
         return ex.Message;
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Failed to read {Count} recurring masters for calendar {CalendarId}")]
-    private static partial void LogFetchMastersFailed(ILogger logger, string calendarId, int count);
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Missing {Count} recurring masters for calendar {CalendarId}")]
+    private static partial void LogMastersMissing(ILogger logger, string calendarId, int count);
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Skipped Google Calendar {CalendarId} after a fetch error")]
     private static partial void LogCalendarFetchSkipped(ILogger logger, Exception ex, string calendarId);

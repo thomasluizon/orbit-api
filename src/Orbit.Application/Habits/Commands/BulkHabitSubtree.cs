@@ -1,4 +1,5 @@
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Habits.Validators;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -114,14 +115,16 @@ internal static class BulkHabitSubtree
         if (schedule.IsFailure)
             return schedule.PropagateError<Habit>();
 
+        var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate);
+
         return Habit.Create(new HabitCreateParams(schedule.Value,
             userId, item.Title, frequencyUnit, frequencyQuantity,
-            item.StartDate ?? item.DueDate ?? parent?.NextDueDate ?? today, item.Description,
+            startDate ?? dueDate ?? parent?.NextDueDate ?? today, item.Description,
             Emoji: item.Emoji,
             Days: days,
             IsBadHabit: item.IsBadHabit,
             SlipAlertEnabled: item.SlipAlertEnabled,
-            StartDate: item.StartDate,
+            StartDate: startDate,
             DueTime: item.DueTime,
             DueEndTime: item.DueEndTime,
             ReminderEnabled: item.ReminderEnabled,

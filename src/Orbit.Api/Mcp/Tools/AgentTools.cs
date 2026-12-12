@@ -32,7 +32,7 @@ public class AgentTools(
     [McpServerTool(Name = "list_user_data_catalog_v2"), Description("Return the Orbit user-data catalog, including sensitivity and AI mutability flags.")]
     public IReadOnlyList<UserDataCatalogEntry> ListUserDataCatalog() => catalogService.GetUserDataCatalog();
 
-    [McpServerTool(Name = "execute_agent_operation_v2"), Description("Execute a typed Orbit AI operation through the shared policy and execution layer.")]
+    [McpServerTool(Name = "execute_agent_operation_v2"), Description("Execute a typed Orbit AI operation through the shared policy and execution layer." + McpConfirmation.AnyOperationFlow)]
     public async Task<CallToolResult> ExecuteAgentOperation(
         ClaimsPrincipal user,
         [Description("Operation ID from list_agent_operations_v2")] string operationId,

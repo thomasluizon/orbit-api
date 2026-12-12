@@ -6,7 +6,9 @@ using Orbit.Application.Chat.Queries;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat;
 
@@ -23,7 +25,7 @@ public class ConversationEndpointHandlersTests
         var flags = Substitute.For<IFeatureFlagService>();
         flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(enabled ? new[] { FeatureFlagKeys.AiConversationRecording } : []);
         store.GetLatestAsync(user, conversation, 9, 4, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation, [], null));
-        var result = await new GetLatestConversationQueryHandler(store, flags).Handle(new(user, conversation, 9, 4), default);
+        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>()).Handle(new(user, conversation, 9, 4), default);
         result.IsSuccess.Should().Be(enabled);
         if (enabled) await store.Received(1).GetLatestAsync(user, conversation, 9, 4, Arg.Any<CancellationToken>());
         else
@@ -31,6 +33,57 @@ public class ConversationEndpointHandlersTests
             result.ErrorCode.Should().Be(ConversationErrors.NotFoundCode);
             await store.DidNotReceiveWithAnyArgs().GetLatestAsync(default, default, default, default);
         }
+    }
+
+    [Fact]
+    public async Task Latest_ShowsAnOldStoredQuestionAnswerAsPlainLines()
+    {
+        var user = Guid.NewGuid();
+        var conversation = Guid.NewGuid();
+        var stored = "{\"form\":\"question\",\"blockId\":\"" + Guid.NewGuid() + "\",\"title\":\"Plan\",\"questions\":["
+            + "{\"id\":\"yes\",\"type\":\"yesNo\",\"prompt\":\"Ready?\"},"
+            + "{\"id\":\"when\",\"type\":\"singleChoice\",\"prompt\":\"When?\",\"options\":[{\"id\":\"a\",\"label\":\"Morning\"},{\"id\":\"b\",\"label\":\"Evening\"}]}],"
+            + "\"answers\":[{\"questionId\":\"yes\",\"boolean\":true},{\"questionId\":\"when\",\"selectedIds\":[\"b\"]}]}";
+        var turns = new[]
+        {
+            new ConversationDisplayTurn(Guid.NewGuid(), 1, "user", DateTime.UtcNow, stored, null, "[]", null),
+            new ConversationDisplayTurn(Guid.NewGuid(), 2, "user", DateTime.UtcNow, "{\"form\":\"question\" broken", null, "[]", null),
+            new ConversationDisplayTurn(Guid.NewGuid(), 3, "user", DateTime.UtcNow, "Plain text", null, "[]", null)
+        };
+        var store = Substitute.For<IConversationTurnRecorder>();
+        var flags = Substitute.For<IFeatureFlagService>();
+        flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
+        store.GetLatestAsync(user, conversation, null, 40, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation, turns, null));
+        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>())
+            .Handle(new(user, conversation, ClientContext: new(Locale: "pt-BR")), default);
+        result.Value.Turns[0].Content.Should().Be("Ready?\nSim\n\nWhen?\nEvening");
+        result.Value.Turns[1].Content.Should().Be("{\"form\":\"question\" broken");
+        result.Value.Turns[2].Content.Should().Be("Plain text");
+    }
+
+    [Theory]
+    [InlineData("pt-BR", "Sim", false)]
+    [InlineData("en", "Yes", false)]
+    [InlineData("en", "Sim", true)]
+    public async Task Latest_ReadsTheYesNoLanguageOfAnOldAnswerFromTheClientThenTheProfile(string profile, string expected, bool clientIsPortuguese)
+    {
+        var user = Guid.NewGuid();
+        var conversation = Guid.NewGuid();
+        var stored = "{\"form\":\"question\",\"questions\":[{\"id\":\"yes\",\"type\":\"yesNo\",\"prompt\":\"Ready?\"}],"
+            + "\"answers\":[{\"questionId\":\"yes\",\"boolean\":true}]}";
+        var store = Substitute.For<IConversationTurnRecorder>();
+        var flags = Substitute.For<IFeatureFlagService>();
+        flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
+        store.GetLatestAsync(user, conversation, null, 40, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation,
+            [new(Guid.NewGuid(), 1, "user", DateTime.UtcNow, stored, null, "[]", null)], null));
+        var account = User.Create("Person", "history-language@example.com").Value;
+        account.SetLanguage(profile);
+        var users = Substitute.For<IGenericRepository<User>>();
+        users.GetByIdAsync(user, Arg.Any<CancellationToken>()).Returns(account);
+        var handler = new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), users);
+        var client = clientIsPortuguese ? new AgentClientContext(Locale: "pt-BR") : null;
+        var result = await handler.Handle(new(user, conversation, ClientContext: client), default);
+        result.Value.Turns[0].Content.Should().Be("Ready?\n" + expected);
     }
 
     [Theory]

@@ -7,7 +7,7 @@ variable "render_owner_id" {
 variable "ghcr_owner" {
   description = "Lowercase GitHub owner of the GHCR images. The production plan workflow passes the repository variable GHCR_OWNER."
   type        = string
-  default     = "thomasluizon"
+  default     = "orbit-habits"
 
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.ghcr_owner))

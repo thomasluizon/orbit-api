@@ -34,7 +34,7 @@ Review checks each of these defects.
 - DEFECT-1 A DTO field that you rename, remove or retype while a shipped client still reads it. Also `MinSupportedVersion` that you raise before the carrying build is live.
 - DEFECT-2 A user-facing date that the code computes from a UTC instant.
 - DEFECT-3 A background job that assumes the server-local "today".
-- DEFECT-4 A field, a flag, an exit code or a response shape from an external interface, with no evidence in the pull request body. Confirm it against a real response or the installed source.
+- DEFECT-4 A field, a flag, an exit code or a response shape from an external interface, with no evidence in the pull request body. Confirm it against a real response or the installed source. A Cloudflare GraphQL query in a `.md` file is checked by `infra/graphql-docs.test.mjs` against `infra/evidence/cloudflare-graphql-agent-queries.json`.
 
 ## Tests
 
@@ -46,8 +46,9 @@ A green check does not prove that the code is right. These tests pass while the 
 
 - LIE-1 Tautological test. The expected value restates the code: a constant asserted equal to the value it holds, or an expected value computed the way the code computes it. Example: `HabitLimits.MaxTitleLength.Should().Be(100)`. Take the expected value from an independent source: the ticket, a worked example, a recorded response. Check: `ORBIT0006`.
 - LIE-2 Structure-sensitive test. The test reads a `.cs` source file as text and checks its layout, order or names. It breaks on a safe refactor and passes when the behaviour is wrong. Call the handler, the endpoint or the type instead. A repository-wide guard test (a ban that scans every file) lives in a `Guards` folder of its test project. Check: `ORBIT0005`.
-- LIE-3 A test that cannot fail. A substitute replaces the code under test or hides its real failure modes. Substitute only a port that Infrastructure implements: a repository, the unit of work, a clock or date service, and an outside service (OpenAI, Stripe, Firebase, Amazon SES, VAPID). Never substitute a handler, `IMediator`, a domain type or an Application service in a test that a pull request adds or changes. When code is hard to test without that substitute, change its interface.
+- LIE-3 A test that cannot fail. A substitute replaces the code under test or hides its real failure modes. Substitute only a port that Infrastructure implements: a repository, the unit of work, a clock or date service, and an outside service (OpenAI, Stripe, Firebase, Amazon SES, VAPID). Never substitute a handler, `IMediator`, a domain type or an Application service in a test that a pull request adds or changes. When code is hard to test without that substitute, change its interface. Check for IMediator: `ORBIT0008`.
 - LIE-4 A test that passes on the code before the fix does not prove the fix. Run it red before the fix.
+- LIE-5 Real elapsed time bound. The test asserts an upper bound on a `Stopwatch` value or on the difference of two real clock reads. A loaded runner fires a real timer late, so the test fails at random. Drive the deadline with a fake `TimeProvider`, or assert the behaviour that bounds the time. A deliberate performance measurement takes `[Trait("Category", "Performance")]`. Check: `ORBIT0007`.
 
 ## Smells
 

@@ -77,6 +77,9 @@ public static class ValidationErrorCodes
     public const string GeneralFrequencyQuantityAbsent = "VALIDATION_GENERAL_FREQUENCY_QUANTITY_ABSENT";
     public const string GeneralDaysAbsent = "VALIDATION_GENERAL_DAYS_ABSENT";
     public const string CalendarDateValid = "VALIDATION_CALENDAR_DATE_VALID";
+    public const string StartDateOneTimeTask = "VALIDATION_START_DATE_ONE_TIME_TASK";
+    public const string StartDateGeneralHabit = "VALIDATION_START_DATE_GENERAL_HABIT";
+    public const string StartDateDueDateConflict = "VALIDATION_START_DATE_DUE_DATE_CONFLICT";
     public const string ChecklistItemLimit = "VALIDATION_CHECKLIST_ITEM_LIMIT";
     public const string WeekStartOnboarding = "VALIDATION_WEEK_START_ONBOARDING";
     public const string ProfileNameLength = "VALIDATION_PROFILE_NAME_LENGTH";

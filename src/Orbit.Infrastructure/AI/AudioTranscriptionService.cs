@@ -79,10 +79,15 @@ public sealed partial class AudioTranscriptionService : IAudioTranscriptionServi
             var transcription = await CreateClient(account).TranscribeAudioAsync(
                 audio,
                 fileName,
-                new AudioTranscriptionOptions { Language = language },
+                new AudioTranscriptionOptions
+                {
+                    Language = language,
+                    ResponseFormat = AudioTranscriptionFormat.Verbose,
+                    TimestampGranularities = AudioTimestampGranularities.Segment
+                },
                 cancellationToken);
 
-            var text = transcription.Value.Text?.Trim();
+            var text = SpokenText(transcription.Value);
 
             if (string.IsNullOrWhiteSpace(text))
                 return Result.Failure<string>(ErrorMessages.AudioTranscriptionEmpty);
@@ -123,6 +128,39 @@ public sealed partial class AudioTranscriptionService : IAudioTranscriptionServi
             context?.Dispose();
         }
     }
+
+    /// <summary>
+    /// Whisper invents text on silence, also when it is sure of it. A segment is dropped when <c>no_speech_prob</c>
+    /// is above <see cref="NoSpeechThreshold"/>, with no <c>avg_logprob</c> test: a silent clip kept "you" under the
+    /// AND rule of openai/whisper (transcribe.py). The two values and the duration of each segment are logged, never
+    /// its text. A response with no segment is treated as silence.
+    /// </summary>
+    internal string? SpokenText(AudioTranscription transcription)
+    {
+        var spoken = new List<string>();
+        foreach (var segment in transcription.Segments)
+        {
+            var silence = IsSilence(segment);
+            LogSegment(_logger, segment.NoSpeechProbability, segment.AverageLogProbability,
+                (segment.EndTime - segment.StartTime).TotalSeconds, silence);
+            if (silence)
+                continue;
+
+            var text = segment.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(text))
+                spoken.Add(text);
+        }
+        return string.Join(' ', spoken);
+    }
+
+    private static bool IsSilence(TranscribedSegment segment) =>
+        segment.NoSpeechProbability > NoSpeechThreshold;
+
+    internal const float NoSpeechThreshold = 0.6f;
+
+    [LoggerMessage(EventId = 2, Level = LogLevel.Debug,
+        Message = "Audio segment no_speech_prob={NoSpeechProb} avg_logprob={AvgLogProb} duration_s={DurationSeconds} dropped={Dropped}")]
+    private static partial void LogSegment(ILogger logger, float noSpeechProb, float avgLogProb, double durationSeconds, bool dropped);
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Audio transcription failed")]
     private static partial void LogTranscriptionFailed(ILogger logger, Exception ex);

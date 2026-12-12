@@ -112,6 +112,24 @@ public class AiSettingsTests
     }
 
     [Fact]
+    public void ChangePlanShape_AppearsInNeitherEnvironment()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Orbit.slnx")))
+            directory = directory.Parent;
+        directory.Should().NotBeNull();
+        var terraform = File.ReadAllText(Path.Combine(directory!.FullName, "infra", "configuration.tf"));
+
+        var production = Regex.Match(terraform, @"(?ms)^  production_api_values\s*=\s*\{(?<values>.*?)^  \}");
+        production.Success.Should().BeTrue();
+        production.Groups["values"].Value.Should().NotContain("AI__ChangePlanShape");
+
+        var staging = Regex.Match(terraform, @"(?ms)^  staging_api_values\s*=\s*merge\(local\.production_api_values,\s*\{(?<overrides>.*?)^  \}\)");
+        staging.Success.Should().BeTrue();
+        staging.Groups["overrides"].Value.Should().NotContain("AI__ChangePlanShape");
+    }
+
+    [Fact]
     public void ConfiguredAndDefaultModels_HavePricingRows()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

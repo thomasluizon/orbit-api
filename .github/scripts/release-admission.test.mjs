@@ -53,6 +53,37 @@ for (const [label, changes] of [
 test('CI finds qualifying dispatch evidence among unrelated runs', async () => {
   await requireCI(ciApi([{ ...successfulRun, event: 'pull_request' }, { ...successfulRun, conclusion: 'failure' }, successfulRun]), 'owner/repo', sha)
 })
+const waits = { intervalMs: 30_000, limitMs: 120_000 }
+function sequenceApi(statuses) {
+  let reads = 0
+  const pauses = []
+  const api = async path => {
+    if (path.includes('/check-suites/')) return { check_runs: [{ head_sha: sha, status: 'completed', conclusion: 'success' }] }
+    const workflowRead = path.includes('/test.yml/') ? statuses[Math.min(reads++, statuses.length - 1)] : { status: 'completed', conclusion: 'success' }
+    return { workflow_runs: [{ ...successfulRun, event: 'push', ...workflowRead }] }
+  }
+  return { api, pauses, pause: async ms => { pauses.push(ms) } }
+}
+test('CI waits for a run that is in progress and passes when it succeeds', async () => {
+  const { api, pauses, pause } = sequenceApi([{ status: 'queued', conclusion: null }, { status: 'in_progress', conclusion: null }, { status: 'completed', conclusion: 'success' }])
+  await requireCI(api, 'owner/repo', sha, { ...waits, pause })
+  assert.deepEqual(pauses, [30_000, 30_000])
+})
+test('CI stops at once for a run that ended without success', async () => {
+  const { api, pauses, pause } = sequenceApi([{ status: 'completed', conclusion: 'failure' }])
+  await assert.rejects(requireCI(api, 'owner/repo', sha, { ...waits, pause }), /API Tests/)
+  assert.deepEqual(pauses, [])
+})
+test('CI fails with the limit in the message when a run stays in progress', async () => {
+  const { api, pauses, pause } = sequenceApi([{ status: 'in_progress', conclusion: null }])
+  await assert.rejects(requireCI(api, 'owner/repo', sha, { ...waits, pause }), /API Tests.*still in progress after 2 minutes/)
+  assert.equal(pauses.length, 4)
+})
+test('CI does not wait for a run that is not the selected evidence', async () => {
+  const { api, pauses, pause } = sequenceApi([{ status: 'in_progress', conclusion: null, event: 'pull_request' }])
+  await assert.rejects(requireCI(api, 'owner/repo', sha, { ...waits, pause }), /API Tests/)
+  assert.deepEqual(pauses, [])
+})
 test('smoke requires latest trusted success, without a stale success fallback', async () => {
   for (const state of ['failure', 'pending']) {
     await assert.rejects(requireSmoke(async () => [
@@ -70,6 +101,15 @@ test('finds production commit from the latest successful production deployment',
     : [{ id: 2, environment: 'production', sha: 'b'.repeat(40), creator: bot }, { id: 1, environment: 'production', sha, creator: bot }]
   assert.equal(await productionCommit(api, 'owner/repo'), sha)
   await assert.rejects(productionCommit(async () => [], 'owner/repo'), /baseline/)
+})
+test('baseline looks past the inactive status that GitHub adds to a superseded success', async () => {
+  const history = { 1: ['inactive', 'success'], 2: ['inactive', 'failure'], 3: ['inactive'] }
+  const api = async path => {
+    const match = path.match(/deployments\/(\d)\/statuses/)
+    return match ? history[match[1]].map(state => ({ state })) : [3, 2, 1].map(id => ({ id, environment: 'production', sha: String(id).repeat(40), creator: bot }))
+  }
+  assert.equal(await productionCommit(api, 'owner/repo'), '1'.repeat(40))
+  await assert.rejects(productionCommit(async path => path.includes('/statuses') ? [{ state: 'inactive' }] : [{ id: 1, environment: 'production', sha, creator: bot }], 'owner/repo'), /baseline/)
 })
 const files = migrationFiles('src/Orbit.Infrastructure/Migrations/new.cs\nsrc/Orbit.Application/file.cs\n')
 test('migration changes require a fresh completed Render export id before deploy', async () => {

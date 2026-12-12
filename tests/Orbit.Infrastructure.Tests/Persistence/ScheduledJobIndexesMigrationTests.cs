@@ -1,5 +1,4 @@
 using FluentAssertions;
-using System.Diagnostics;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -100,7 +99,6 @@ public sealed class ScheduledJobIndexesMigrationTests
             await db.Database.OpenConnectionAsync();
             var repairPid = await db.Database.SqlQuery<int>($"SELECT pg_backend_pid() AS \"Value\"").SingleAsync();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(9));
-            var elapsed = Stopwatch.StartNew();
             async Task Repair()
             {
                 foreach (var operation in new ScheduledJobIndexes().UpOperations.Cast<SqlOperation>())
@@ -126,8 +124,8 @@ public sealed class ScheduledJobIndexesMigrationTests
 
             pending.Should().BeTrue("the existing reader must hold the index repair open");
             readFailure.Should().BeNull("an index repair must not block unrelated application reads");
-            repairFailure.Should().BeOfType<PostgresException>().Which.SqlState.Should().Be("55P03");
-            elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8), "lock waits must be bounded by the migration's five-second timeout");
+            repairFailure.Should().BeOfType<PostgresException>().Which.SqlState.Should().Be("55P03",
+                "the migration's lock timeout, not the 9 s deadline, must end the lock wait");
         });
     }
 }

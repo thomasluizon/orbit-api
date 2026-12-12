@@ -1,5 +1,6 @@
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Habits.Validators;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -80,6 +81,8 @@ internal static class HabitUpdateValidation
         if (schedule.IsFailure)
             return schedule.PropagateError<HabitUpdateParams>();
 
+        changes = FoldOneTimeStartDate(schedule.Value, changes);
+
         return Result.Success(ApplyExtendedFields(new HabitUpdateParams(schedule.Value,
             changes.HasTitle ? changes.Title ?? habit.Title : habit.Title,
             changes.HasDescription ? changes.Description : habit.Description,
@@ -100,6 +103,16 @@ internal static class HabitUpdateValidation
             UserToday: today,
             IntervalWeeks: intervalWeeks), changes));
     }
+    private static BulkHabitChanges FoldOneTimeStartDate(HabitSchedule schedule, BulkHabitChanges changes)
+    {
+        if (schedule != HabitSchedule.OneTime || changes.StartDate is null)
+            return changes;
+        var (start, due) = OneTimeStartDate.Fold(changes.StartDate, changes.HasDueDate ? changes.DueDate : null);
+        return start is null
+            ? changes with { HasStartDate = false, StartDate = null, HasDueDate = true, DueDate = due }
+            : changes;
+    }
+
     private static (FrequencyUnit? Unit, int? Quantity, int? Interval, IReadOnlyList<DayOfWeek>? Days)
         ResolveCadence(Habit habit, BulkHabitChanges changes, bool single)
     {

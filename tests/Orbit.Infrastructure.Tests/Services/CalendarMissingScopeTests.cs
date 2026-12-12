@@ -137,8 +137,8 @@ public class CalendarMissingScopeTests
         {
             _api.ListEventsAsync("token", "a", null, Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
                 .Returns(new List<Event> { new() { Id = "instance", Summary = "Recurring", RecurringEventId = "master" } });
-            _api.GetEventAsync("token", "a", "master", Arg.Any<CancellationToken>())
-                .Returns<Task<Event>>(_ => throw error);
+            _api.ListRecurringMastersAsync("token", "a", Arg.Any<CancellationToken>(), Arg.Any<CalendarReadWindow?>())
+                .Returns<Task<IReadOnlyList<Event>>>(_ => throw error);
         }
     }
 

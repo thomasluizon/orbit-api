@@ -61,7 +61,7 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
         }
     }
 
-    [McpServerTool(Name = "update_checklist_template"), Description("Update a checklist template's name, items, or both. Omitted fields stay unchanged.")]
+    [McpServerTool(Name = "update_checklist_template"), Description("Update a checklist template's name, items, or both. Omitted fields stay unchanged." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> UpdateChecklistTemplate(
         ClaimsPrincipal user,
         [Description("The template ID (GUID)")] string templateId,

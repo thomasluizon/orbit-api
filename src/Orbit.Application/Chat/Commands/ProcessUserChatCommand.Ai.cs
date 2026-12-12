@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Models;
+using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -48,7 +49,8 @@ public partial class ProcessUserChatCommandHandler
         var systemPrompt = string.Join(
             Environment.NewLine,
             ai.PromptBuilder.BuildStatic(promptRequest),
-            ai.CatalogService.BuildStaticSupplement(), PlanToolDeclaration.Instruction);
+            ai.CatalogService.BuildStaticSupplement(),
+            context.Policy.TurnInstruction(this));
         var accountContext = string.Join(
             Environment.NewLine,
             ai.PromptBuilder.BuildAccountContext(promptRequest),
@@ -93,6 +95,7 @@ public partial class ProcessUserChatCommandHandler
         var previewer = execution.PendingOperationPreviewer ?? new PendingOperationChangePreviewer(
             data.HabitRepository, data.GoalRepository, data.TagRepository, execution.UserDateService, ai.ToolRegistry);
         var awaiting = await execution.PendingOperationStore.GetAwaitingAsync(request.UserId, cancellationToken);
+        SeedPendingReferences(awaiting);
         turn.OpenPreviewIds = (await execution.PendingOperationStore.GetOpenIdsAsync(request.UserId, cancellationToken)).ToHashSet();
         foreach (var pending in awaiting.Take(ChatTurnLimits.MaxPendingPreviews))
         {
@@ -106,24 +109,12 @@ public partial class ProcessUserChatCommandHandler
                 + PendingPreviewModelContext.Instruction,
                 PendingPreviewModelContext.Serialize(pendingPreviews));
 
-        systemPrompt = AppendCardPromptInstructions(
-            string.Join(Environment.NewLine, systemPrompt, TerminalWriteDirective.Instruction), request, context, toolNames);
+        systemPrompt = AppendCardPromptInstructions(context.Policy.WithTerminalDirective(systemPrompt), request, context, toolNames);
         if (request.ClientContext?.SupportsFollowUps == true && !ProactiveProposal.Enabled(request.ClientContext))
             dynamicContext = string.Join(Environment.NewLine, dynamicContext,
                 "Follow-ups are optional: emit zero, one or two grounded contextual questions. If useful, end with [[orbit:followups]] and one question per line, at most 60 characters each. Never suggest unavailable capabilities, invent facts or execute a write from a suggestion. Do not add other text after them.");
 
-        var toolDeclarations = availableTools
-            .OrderBy(tool => tool.Name, StringComparer.Ordinal)
-            .Select(tool => (object)new
-            {
-                name = tool.Name,
-                description = context.Policy.ToolDescription(tool),
-                parameters = context.Policy.ToolSchema(tool, request.ClientContext, UsesComposition(request, context))
-            })
-            .ToList();
-        if (toolDeclarations.Count > 0)
-            toolDeclarations.Add(PlanToolDeclaration.Declaration);
-        toolDeclarations = toolDeclarations.OrderBy(declaration => JsonSerializer.SerializeToElement(declaration).GetProperty("name").GetString(), StringComparer.Ordinal).ToList();
+        var toolDeclarations = context.Policy.TurnDeclarations(this, availableTools, request, context);
 
         if (turn.ChoiceSelection is { } selection)
             dynamicContext = string.Join(Environment.NewLine, dynamicContext, selection.ToModelContext());
@@ -143,7 +134,7 @@ public partial class ProcessUserChatCommandHandler
         if (request.BlockAnswer is null)
             turn.MessageAllowanceConsumed = true;
 
-        return await ai.IntentService.SendWithToolsAsync(
+        return await Model.SendWithToolsAsync(
             new AiToolRequest(
                 request.Message,
                 systemPrompt,
@@ -184,11 +175,14 @@ public partial class ProcessUserChatCommandHandler
             : tool.Description;
 
     private static object ChatToolSchema(Orbit.Application.Chat.Tools.IAiTool tool, AgentClientContext? client, bool composition,
-        bool hasAccountRead = false, IReadOnlyList<HabitSetupDraft>? drafts = null)
-    {
-        var schema = tool is AskTool ask
+        bool hasAccountRead = false, IReadOnlyList<HabitSetupDraft>? drafts = null) =>
+        ReferenceArguments.NameReferences(DecorateChatToolSchema(tool, tool is AskTool ask
             ? hasAccountRead || drafts is { Count: > 0 } ? ask.GetParameterSchema(hasAccountRead, drafts) : ask.GetCacheableParameterSchema()
-            : tool.GetParameterSchema();
+            : tool.GetParameterSchema(), client, composition));
+
+    private static object DecorateChatToolSchema(Orbit.Application.Chat.Tools.IAiTool tool, object schema,
+        AgentClientContext? client, bool composition)
+    {
         if (ProactiveProposal.Enabled(client) && ProactiveProposal.Supports(tool.Name))
             schema = ProactiveProposal.Schema(schema);
         if (tool.Name == "revise_pending_changes")

@@ -3,11 +3,13 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Grounding;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
@@ -203,6 +205,41 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.AiMessage.Should().Be(reply);
         _logger.ReceivedCalls().Should().NotContain(call => call.GetMethodInfo().Name == "Log"
             && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning);
+    }
+
+    [Theory]
+    [InlineData("question", null, "Morning walk", "Morning walk", true)]
+    [InlineData("question", "read", null, "Read", true)]
+    [InlineData("choice", null, "Morning walk", "Morning walk", true)]
+    [InlineData("choice", "read", null, "Read", true)]
+    [InlineData("question", null, "Morning walk", "Evening run", false)]
+    [InlineData("choice", null, "Morning walk", "Evening run", false)]
+    [InlineData("question", null, "Morning walk", "Stretch", false)]
+    [InlineData("choice", "read", null, "Stretch", false)]
+    public async Task Handle_BlockAnswer_GroundsOnlyTheNamesThatThePersonGave(
+        string form, string? selected, string? freeText, string named, bool grounded)
+    {
+        SetupUserAndPayGate();
+        _appConfig.GetAsync(AppConfigKeys.AiGroundingEnforce, false, Arg.Any<CancellationToken>()).Returns(true);
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        AiBlockOption[] options = [new("read", "Read"), new("stretch", "Stretch")];
+        var block = IssuedAiBlock.Create(UserId, form == "question"
+            ? new(form, "", [], [], Questions: [new("name", "singleChoice", "Which habit?",
+                [new("read", "Read"), new("stretch", "Stretch")], AllowFreeText: true)])
+            : new(form, "Which habit?", options, [], AllowFreeText: true));
+        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+        _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(true);
+        var reply = $"The habit \"{named}\" sounds good. How often?";
+        SetupAiResponse(new AiResponse { TextMessage = reply });
+        string[] selectedIds = selected is null ? [] : [selected];
+
+        var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "My answer",
+            BlockAnswer: form == "question"
+                ? new(block.Id, [], Answers: [new("name", selectedIds, FreeText: freeText)])
+                : new(block.Id, selectedIds, freeText)), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.AiMessage.Should().Be(grounded ? reply : "I couldn't prepare an answer. Please try again.");
     }
 
     [Fact]

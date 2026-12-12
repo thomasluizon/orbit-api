@@ -1,5 +1,10 @@
+using System.Net;
+using System.Net.Sockets;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using Orbit.Api.Observability;
+using Orbit.Infrastructure.Common;
 using Sentry;
 using Sentry.Protocol;
 
@@ -22,6 +27,109 @@ public class SentryEventScrubberTests
         scrubbed.Data.Should().BeNull();
         scrubbed.Cookies.Should().BeNull();
         scrubbed.Headers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Scrub_ReturnsNull_WhenHangfireServerLogsTransientNpgsqlException()
+    {
+        var sentryEvent = new SentryEvent(new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()))
+        {
+            Logger = "Hangfire.Processing.BackgroundExecution",
+        };
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().BeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenHangfireServerLogsNonTransientNpgsqlException()
+    {
+        var sentryEvent = new SentryEvent(new NpgsqlException("Password authentication failed"))
+        {
+            Logger = "Hangfire.Processing.BackgroundExecution",
+        };
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenTransientNpgsqlExceptionHasNoLogger()
+    {
+        var sentryEvent = new SentryEvent(new NpgsqlException("Failed to connect to 10.0.0.1:5432", new SocketException()));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenRequestFailsWithRetryLimitExceeded()
+    {
+        var sentryEvent = new SentryEvent(new RetryLimitExceededException(
+            "Retry limit exceeded", new NpgsqlException("Failed to connect", new SocketException())));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_ReturnsNull_WhenAiProviderFailsWithoutResponse()
+    {
+        var sentryEvent = new SentryEvent(AiProviderFailureFactory.WithoutResponse());
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public void Scrub_ReturnsNull_WhenAiProviderStatusIsTransient(HttpStatusCode status)
+    {
+        HttpRetryPolicy.IsTransient(status).Should().BeTrue();
+        var sentryEvent = new SentryEvent(AiProviderFailureFactory.WithStatus(status));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public void Scrub_KeepsEvent_WhenAiProviderStatusIsPermanent(HttpStatusCode status)
+    {
+        HttpRetryPolicy.IsTransient(status).Should().BeFalse();
+        var sentryEvent = new SentryEvent(AiProviderFailureFactory.WithStatus(status));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenAiProviderReportsExhaustedQuota()
+    {
+        const string quotaBody = "{\"error\":{\"code\":\"insufficient_quota\"}}";
+        var sentryEvent = new SentryEvent(AiProviderFailureFactory.WithStatus(HttpStatusCode.TooManyRequests, quotaBody));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Scrub_ReturnsNull_WhenTransientAiProviderFailureIsWrappedOnce()
+    {
+        var sentryEvent = new SentryEvent(new InvalidOperationException(
+            "wrapper", AiProviderFailureFactory.WithStatus(HttpStatusCode.BadGateway)));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().BeNull();
+    }
+
+    [Fact]
+    public void Scrub_KeepsEvent_WhenTransientAiProviderFailureIsWrappedTwice()
+    {
+        var sentryEvent = new SentryEvent(new InvalidOperationException(
+            "outer", new InvalidOperationException("inner", AiProviderFailureFactory.WithStatus(HttpStatusCode.BadGateway))));
+
+        SentryEventScrubber.Scrub(sentryEvent, new SentryHint()).Should().NotBeNull();
     }
 
     [Fact]

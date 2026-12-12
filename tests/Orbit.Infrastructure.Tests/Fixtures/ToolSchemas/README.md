@@ -24,6 +24,13 @@ The equivalence test applies these steps before it compares the schemas:
 
 The unbounded provider schema admits deeper shapes. The server check rejects them. The command handlers also check the configured depth against the existing parents.
 
+The short references of thomasluizon/orbit-tickets#2154 change the description of each typed ID
+argument in the chat declarations: the word `ID` or `GUID` becomes `reference`, and `IDs` or
+`GUIDs` becomes `references`. The amendment applies that same rule (`ReferenceArguments.NameReferences`)
+at 114 existing description sites of the legacy, composition and offer streams. The `source/`
+entries keep their descriptions, because MCP reads the tool classes. Every type, constraint,
+enum, required entry and inlined structure is retained.
+
 ## Regenerate the inlined fixture
 
 Run this from the repository root. The exporter does not depend on the compactor, so the command copies it into the pinned source tree. The temporary tree is an offline build checkout. It does not start a server.
@@ -37,3 +44,13 @@ cp "${TMPDIR:-/tmp/}orbit-1916-tool-schemas.json.gz" tests/Orbit.Infrastructure.
 ```
 
 The same exporter on the current source writes the compact schemas to the temporary file. Never copy that output over the baseline. The gzip container bytes can differ, so compare the decompressed JSON.
+
+## Regenerate the change list baseline
+
+`change-list-baseline.json.gz` pins a hash of each typed change list declaration, for each client. Any change to a chat tool schema changes it, a description included. Update it in the same commit as `inlined.json.gz`:
+
+```sh
+ORBIT_ACCEPT_CHANGE_LIST_BASELINE=1 dotnet test tests/Orbit.Infrastructure.Tests --filter 'FullyQualifiedName~ChangeListCatalogTests.EachShapeAndCatalog_MatchesThePinnedSchemaBaseline'
+```
+
+Then check that only the changed tools differ.

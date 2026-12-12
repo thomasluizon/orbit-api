@@ -31,7 +31,7 @@ jobs:
       TF_VAR_staging_api_service_id: ${{ vars.STAGING_API_SERVICE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::713285551626:role/orbit-staging-reseed
           aws-region: us-east-2
@@ -177,9 +177,9 @@ jobs:
             --get --data-urlencode 'status=live' --data-urlencode 'limit=1' \
             "https://api.render.com/v1/services/${TF_VAR_staging_api_service_id}/deploys" \
             | jq --exit-status --raw-output '.[0].deploy.image.ref | select(type == "string" and length > 0)')"
-          image_owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          image_prefix="ghcr.io/${image_owner}/orbit-api@"
-          if [[ "$image_url" != "$image_prefix"* || ! "${image_url#"$image_prefix"}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+          # WHY: the live image keeps the former owner from a repository transfer to the next release, and Render
+          # requires the repository that the service holds: https://api-docs.render.com/reference/create-deploy
+          if [[ ! "$image_url" =~ ^ghcr\.io/[a-z0-9-]+/orbit-api@sha256:[a-f0-9]{64}$ ]]; then
             echo 'Staging reseed requires a live API image pinned by digest' >&2
             exit 1
           fi
@@ -190,7 +190,8 @@ jobs:
             --header 'Content-Type: application/json' --data "$payload" \
             "https://api.render.com/v1/services/${TF_VAR_staging_api_service_id}/deploys")"
           if [[ "$status" != 201 ]]; then
-            echo "Render image deploy request answered HTTP ${status}; check service deploys before rerunning" >&2
+            reason="$(jq --raw-output '.message // empty | gsub("[\r\n]+"; " ")' "$response" 2>/dev/null || true)"
+            echo "Render image deploy request answered HTTP ${status}: ${reason:-no message}; check service deploys before rerunning" >&2
             exit 1
           fi
           deploy_id="$(jq --exit-status --raw-output --arg image "$image_url" \

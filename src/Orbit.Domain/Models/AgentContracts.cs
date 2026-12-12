@@ -163,7 +163,9 @@ public record PendingOperationItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? EntityEmoji = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? HabitType = null);
+    string? HabitType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? EntityDetail = null);
 
 public record PendingOperationPlacement(
     string Selected,
@@ -257,6 +259,13 @@ public record AgentExecuteOperationRequest(
 {
     [JsonIgnore]
     public PendingOperationConversation? PendingOperationConversation { get; init; }
+
+    /// <summary>
+    /// Set by the execute route of a stored pending operation: a confirmation token that confirms no stored operation
+    /// is then a stale approval, and the executor creates no new pending operation for it.
+    /// </summary>
+    [JsonIgnore]
+    public bool RequiresConfirmedOperation { get; init; }
 }
 
 public record AgentOperationResult(
@@ -332,7 +341,8 @@ public record AgentClientContext(
     bool? SupportsProactiveOffers = null,
     Guid? ConversationId = null,
     IReadOnlyList<string>? DismissedOfferKeys = null,
-    string? SelectedOfferKey = null);
+    string? SelectedOfferKey = null,
+    bool? SupportsPendingOperationEntityDetail = null);
 
 public record AgentContextSnapshot(
     string Plan,

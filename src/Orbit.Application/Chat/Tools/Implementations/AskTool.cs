@@ -187,6 +187,46 @@ public sealed class AskTool(
         return schema;
     }
 
+    public object GetChangePlanParameterSchema()
+    {
+        var schema = (JsonObject)GetCacheableParameterSchema();
+        var forms = schema["properties"]!["input"]!["anyOf"]!.AsArray();
+        foreach (var form in forms)
+        {
+            var fields = form!["properties"]!.AsObject();
+            fields["missing_input"]!["description"] = ChangePlanMissingInputDescription;
+            if (fields["options"] is { } options)
+                options["items"]!["properties"]!.AsObject().Remove("target_ids");
+        }
+        var choiceFields = forms.Single(form => form!["properties"]!["form"]!["enum"]![0]!.GetValue<string>() == AiBlockKinds.Choice)!["properties"]!;
+        var about = new JsonObject
+        {
+            ["type"] = "array",
+            ["minItems"] = 2,
+            ["description"] = "The IDs of the existing habits that fit equally. The server builds one option for each of them.",
+            ["items"] = new JsonObject { ["type"] = "string" }
+        };
+        forms.Add(new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["form"] = choiceFields["form"]!.DeepClone(),
+                ["missing_input"] = choiceFields["missing_input"]!.DeepClone(),
+                ["question"] = choiceFields["question"]!.DeepClone(),
+                [AboutArgument] = about,
+                [SeveralArgument] = new JsonObject { ["type"] = "boolean", ["description"] = "True when the person can pick more than one record. Null means false." },
+                ["allowFreeText"] = choiceFields["allowFreeText"]!.DeepClone()
+            },
+            ["required"] = new JsonArray("form", "missing_input", "question", AboutArgument)
+        });
+        return schema;
+    }
+
+    public const string AboutArgument = Orbit.Application.Chat.References.ReferenceArguments.AboutArgument;
+    public const string SeveralArgument = "several";
+    private const string ChangePlanMissingInputDescription = "A label for the kind of input you ask for: habit_setup, preference, check_in, record_selection or bulk_selection.";
+
     public object GetParameterSchema(bool hasAccountRead, IReadOnlyList<HabitSetupDraft>? drafts = null)
     {
         var schema = (JsonObject)GetParameterSchema();

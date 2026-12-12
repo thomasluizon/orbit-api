@@ -1,5 +1,11 @@
 # Apple integrations
 
+## Contents
+
+- [Apple integrations](#apple-integrations)
+- [Configuration](#configuration)
+- [Sign-in transport](#sign-in-transport)
+
 All capabilities default to disabled. No Apple credentials are included in the repository.
 
 ## Configuration
@@ -21,7 +27,7 @@ Never include credentials in logs, issues or pull requests.
 
 | Capability | Environment variables | Apple console |
 | --- | --- | --- |
-| Push | `Apns__KeyId`, `Apns__TeamId`, `Apns__PrivateKey`, `Apns__Topic`, `Apns__UseSandbox` | Apple Developer, Certificates, Identifiers & Profiles, Keys: create an APNs signing key for the selected environment and topic. `Topic` is the app's bundle identifier. |
+| Push | `Apns__KeyId`, `Apns__TeamId`, `Apns__PrivateKey`, `Apns__Topic`, `Apns__UseSandbox`, `Apns__SandboxFallback` | Apple Developer, Certificates, Identifiers & Profiles, Keys: create an APNs signing key for the selected environment and topic. `Topic` is the app's bundle identifier. |
 | Purchases | `AppStore__KeyId`, `AppStore__IssuerId`, `AppStore__PrivateKey`, `AppStore__BundleId`, `AppStore__AppAppleId`, `AppStore__MonthlyProductId`, `AppStore__YearlyProductId` | App Store Connect, Users and Access, Integrations, In-App Purchase: create the signing key. App Information supplies the numeric Apple ID. Monetization, Subscriptions supplies the exact configured product identifiers. |
 | Sign-in | `AppleSignIn__KeyId`, `AppleSignIn__TeamId`, `AppleSignIn__PrivateKey`, `AppleSignIn__NativeClientId`, `AppleSignIn__WebClientId`, `AppleSignIn__RedirectUri`, `AppleSignIn__WebOrigin` | Apple Developer, Certificates, Identifiers & Profiles: enable Sign in with Apple on the primary app ID, group its Services ID with that app, register the web domain and the exact HTTPS return URL, and create its Sign in with Apple key. |
 | MCP sign-in | `AppleSignIn__McpRedirectUri`, plus all sign-in variables | Register the API's exact `/oauth/apple/callback` HTTPS return URL on the same Services ID. |
@@ -43,6 +49,12 @@ legacy `source` and `subscriptionSource` remain null. Their existing enums remai
 For push, register an `apns` device and confirm a title, body and URL arrive on the
 selected APNs environment. A missing configuration logs a warning when the sender
 is resolved. FCM and Web Push retain their own configuration and delivery paths.
+
+`Apns__SandboxFallback` is `true` on staging only. When `api.push.apple.com` answers
+`BadDeviceToken`, the API sends the same push once to `api.sandbox.push.apple.com`, because an
+iOS Simulator registers an APNs sandbox token (Xcode 14 release notes). The row is removed only
+when both hosts refuse the token. Production keeps it `false`, and `Apns__UseSandbox` still
+selects the single host when the fallback is off.
 
 For sign-in, confirm native and web sign-ins for a verified matching email return
 the same Orbit user ID, then confirm a relay email creates its own account. Confirm

@@ -152,8 +152,11 @@ public partial class ProcessUserChatCommandHandlerTests
     /// The second round sends the writes, and the third round ends the turn with text.
     /// </summary>
     private async Task<ShortRequestRun> RunShortRequestAsync(string message, string language, Func<Habit[], AiToolCall[]> writes,
-        AiToolCall[]? firstRound = null, bool parts = true)
+        AiToolCall[]? firstRound = null, bool parts = true, string lookup = """{"search":"Water 710ml","orbit_read_complete":false}""",
+        bool changePlan = false, List<ChatHistoryMessage>? history = null, bool resend = false)
     {
+        if (changePlan)
+            EnableChangePlan();
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetLanguage(language);
         SetupUserAndPayGate(user);
@@ -169,16 +172,17 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupAiResponse(new AiResponse
         {
             ConversationContext = TestConversationContext,
-            ToolCalls = [new(query.Name, "lookup", ParseArguments("""{"search":"Water 710ml","orbit_read_complete":false}""")),
-                .. firstRound ?? []]
+            ToolCalls = [new(query.Name, "lookup", ParseArguments(lookup)), .. firstRound ?? []]
         });
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = writes(children) }),
-                Result.Success(new AiResponse { TextMessage = language == "en" ? "Review the changes." : "Revise as mudanças." }));
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message,
+                resend ? [Result.Success(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = writes(children) }),
+                    Result.Success(new AiResponse { TextMessage = language == "en" ? "Review the changes." : "Revise as mudanças." })]
+                : [Result.Success(new AiResponse { TextMessage = language == "en" ? "Review the changes." : "Revise as mudanças." })]);
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history,
             ClientContext: new(SupportsParts: parts, PartKinds: parts ? ["habitList", "choice"] : null,
                 SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
         return new ShortRequestRun(result, held, children, toolResults);

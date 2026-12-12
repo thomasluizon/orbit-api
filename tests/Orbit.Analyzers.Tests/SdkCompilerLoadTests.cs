@@ -56,12 +56,31 @@ public sealed class SdkCompilerLoadTests
         }
         """;
 
+    private const string MediatorSubstituteStub = """
+        namespace MediatR
+        {
+            public interface IMediator { }
+        }
+        namespace NSubstitute
+        {
+            public static class Substitute
+            {
+                public static T For<T>() where T : class => null!;
+            }
+        }
+        public static class PipelineTests
+        {
+            public static MediatR.IMediator Mediator() => NSubstitute.Substitute.For<MediatR.IMediator>();
+        }
+        """;
+
     public static TheoryData<string, string, string, string?> Violations => new()
     {
         { "ORBIT0001", "Orbit.Application", CommentStub, null },
         { "ORBIT0004", "Orbit.Application", UtcNowDateOnlyStub, null },
         { "ORBIT0005", "Orbit.Application.Tests", SourceReadStub, null },
         { "ORBIT0006", "Orbit.Application.Tests", ConstantEchoStub, ProductionConstantStub },
+        { "ORBIT0008", "Orbit.Application.Tests", MediatorSubstituteStub, null },
     };
 
     [Theory]

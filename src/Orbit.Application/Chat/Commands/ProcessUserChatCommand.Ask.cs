@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Orbit.Application.Chat.References;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
@@ -48,6 +49,10 @@ public partial class ProcessUserChatCommandHandler
         ToolExecutionAccumulator results, CancellationToken ct)
     {
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
+        if (_referenceTurn?.FailureOf(call.Id) is { } referenceFailure)
+            return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
+                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
+                FailureKey: NormalizedToolCall.ErrorCode);
         call = call with { Args = AskTool.ExecutionArguments(call.Args) };
         return await results.Policy.ExecuteAskAsync(this, call, request, results, ct);
     }
@@ -82,13 +87,21 @@ public partial class ProcessUserChatCommandHandler
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
         definition = AskBlockNegotiation.Definition(definition, request.ClientContext!, call.Args);
         var locale = ChatLocale.Resolve(request.ClientContext, user?.Language);
-        definition = GroundDuplicateRecordOptions(definition, results, locale);
-        var card = HoldTheAnswer(call.Args, definition, request, results, locale);
+        var places = TurnRecords(results).Any()
+            ? new SameTitlePlaces(await ReadAccountHabitsAsync(request.UserId, ct)) : SameTitlePlaces.None;
+        definition = GroundDuplicateRecordOptions(definition, results, locale, places);
+        var card = HoldTheAnswer(call.Args, definition, request, results, locale, places);
         if (card.Definition is null)
             return Failed("ask_selection_incomplete", card.Error!);
         definition = card.Definition;
         if (request.ClientContext!.PartKinds?.Contains(definition.Form, StringComparer.Ordinal) != true)
             return Failed("ask_form_unsupported", "The client does not support this block kind.");
+        return await IssueAskBlockAsync(call, definition, request, results, user, ct);
+    }
+
+    private async Task<ToolCallOutcome> IssueAskBlockAsync(AiToolCall call, AiBlockDefinition definition,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results, User? user, CancellationToken ct)
+    {
         if (HasBoundMissingField(call.Args, results))
         {
             var draft = results.MissingHabitDrafts[JsonArgumentParser.GetOptionalString(call.Args, "draft_call_id")!];
@@ -257,10 +270,10 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// Choice options for records that share a title show the record title and the first detail that tells the
-    /// records apart. When no detail does, each option shows the place of its record in the read.
+    /// records apart. When no detail does, each option shows the place of its record in its same-title group.
     /// </summary>
     private static AiBlockDefinition GroundDuplicateRecordOptions(AiBlockDefinition definition,
-        ToolExecutionAccumulator results, string? language)
+        ToolExecutionAccumulator results, string? language, SameTitlePlaces places)
     {
         if (definition.Form != AiBlockKinds.Choice)
             return definition;
@@ -279,14 +292,13 @@ public partial class ProcessUserChatCommandHandler
             };
             var distinction = details.FirstOrDefault(detail => candidates.All(item => detail(item) is { Length: > 0 and <= 24 })
                 && candidates.Select(detail).Distinct(StringComparer.Ordinal).Count() == candidates.Length);
-            var sameTitle = SameTitleRecords(group.Key, results);
             foreach (var option in group)
             {
                 var item = results.ReadHabitItems[option.Id];
                 options[Array.IndexOf(options, option)] = option with
                 {
                     Label = Shorten(item.Title, 20),
-                    Description = distinction?.Invoke(item) ?? PlaceInGroup(sameTitle, option.Id, LocaleHelper.IsPortuguese(language))
+                    Description = distinction?.Invoke(item) ?? PlaceInGroup(places, option.Id, LocaleHelper.IsPortuguese(language))
                 };
             }
         }
@@ -300,6 +312,9 @@ public partial class ProcessUserChatCommandHandler
             return false;
         var targetHabits = habits.Where(habit => MatchesAskRecord(target.GetString(), null, habit)).ToArray();
         if (targetHabits.Length != 1) return false;
+        if (AboutRecords(ask.Args) is { } about)
+            return about.Count >= 2 && about.All(id => Guid.TryParse(id, out var parsed) && habits.Any(habit => habit.Id == parsed))
+                && !WriteFootprint(call, targetHabits[0], habits).Overlaps(about.Select(Guid.Parse));
         AskToolArguments? input;
         try
         {
@@ -325,14 +340,19 @@ public partial class ProcessUserChatCommandHandler
             if (matches.Length == 0) return false;
             candidates.UnionWith(matches.Select(habit => habit.Id));
         }
-        var footprint = HabitHierarchy.SelfAndDescendants(targetHabits[0], habits.ToLookup(habit => habit.ParentHabitId))
+        return !WriteFootprint(call, targetHabits[0], habits).Overlaps(candidates);
+    }
+
+    private static HashSet<Guid> WriteFootprint(AiToolCall call, Habit target, IReadOnlyList<Habit> habits)
+    {
+        var footprint = HabitHierarchy.SelfAndDescendants(target, habits.ToLookup(habit => habit.ParentHabitId))
             .Select(habit => habit.Id).ToHashSet();
         var parentsById = habits.ToDictionary(habit => habit.Id, habit => habit.ParentHabitId);
-        var parentId = targetHabits[0].ParentHabitId;
+        var parentId = target.ParentHabitId;
         while (parentId is Guid id && footprint.Add(id))
             parentId = parentsById.GetValueOrDefault(id);
         footprint.UnionWith(ArgumentEntityIds(call.Args));
-        return !footprint.Overlaps(candidates);
+        return footprint;
     }
 
     private static bool MatchesAskRecord(string? id, string? label, Habit habit) =>
