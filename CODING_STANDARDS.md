@@ -49,6 +49,7 @@ A green check does not prove that the code is right. These tests pass while the 
 - LIE-3 A test that cannot fail. A substitute replaces the code under test or hides its real failure modes. Substitute only a port that Infrastructure implements: a repository, the unit of work, a clock or date service, and an outside service (OpenAI, Stripe, Firebase, Amazon SES, VAPID). Never substitute a handler, `IMediator`, a domain type or an Application service in a test that a pull request adds or changes. When code is hard to test without that substitute, change its interface. Check for IMediator: `ORBIT0008`.
 - LIE-4 A test that passes on the code before the fix does not prove the fix. Run it red before the fix.
 - LIE-5 Real elapsed time bound. The test asserts an upper bound on a `Stopwatch` value or on the difference of two real clock reads. A loaded runner fires a real timer late, so the test fails at random. Drive the deadline with a fake `TimeProvider`, or assert the behaviour that bounds the time. A deliberate performance measurement takes `[Trait("Category", "Performance")]`. Check: `ORBIT0007`.
+- LIE-6 Raw arguments after preparation. A test calls `PrepareIntentAsync` and then passes the same raw arguments to `ExecuteAsync`, so it skips the prepared arguments that production executes (`AgentOperationExecutor` runs `PreparedToolIntent.ExecutionArguments`). Execute `prepared.ExecutionArguments` instead. Check: `ORBIT0009`.
 
 ## Smells
 
