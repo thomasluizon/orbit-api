@@ -124,12 +124,12 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <see cref="MaxPreviews"/> cards. Older previews do not count.
     /// </summary>
     private async Task<IReadOnlyList<ChangeError>> SettleAsync(Guid userId, IReadOnlyList<AiToolCall> changes,
-        IReadOnlyList<ChangeResult> results, IReadOnlyList<HeldPreview> earlier, IPendingAgentOperationStore store,
+        IReadOnlyList<ChangeResult> results, Func<IReadOnlyList<HeldPreview>>? earlier, IPendingAgentOperationStore store,
         CancellationToken ct)
     {
         var errors = results.Where(result => result.Error is not null).Select(result => result.Error!).ToList();
         if (errors.Count > 0) return errors;
-        errors.AddRange(SharedRecordErrors(changes, results, earlier));
+        errors.AddRange(SharedRecordErrors(changes, results, earlier?.Invoke() ?? []));
         if (errors.Count > 0) return errors;
         var atomic = new List<ChangeResult>();
         var separate = new List<ChangeResult>();
@@ -191,16 +191,17 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
     /// write call of each change that can run. A list with an error holds nothing: <paramref name="withdraw"/> takes back what
     /// the list prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
-    /// <paramref name="earlier"/> holds the previews of the earlier lists of the turn, so a later list cannot contradict them.
+    /// <paramref name="earlier"/> reads the previews of the earlier lists of the turn after the writes of this list ran, so a
+    /// later list cannot contradict a preview that still waits, and a preview that a write of this list closed is gone.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
-        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<HeldPreview>? earlier = null)
+        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, Func<IReadOnlyList<HeldPreview>>? earlier = null)
     {
         var check = Check(changes, askRecords);
         var results = await dispatch(check.Runnable, ct);
-        var errors = check.Errors.Concat(await SettleAsync(userId, check.Runnable, results, earlier ?? [], store, ct)).ToArray();
+        var errors = check.Errors.Concat(await SettleAsync(userId, check.Runnable, results, earlier, store, ct)).ToArray();
         if (errors.Length == 0)
             return new(results, [], check.Waiting);
         var prepared = ChangeListOutcome.Prepared(results);

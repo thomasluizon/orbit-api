@@ -45,7 +45,7 @@ public sealed class ChangeListMixedKindsTests
         IReadOnlyList<ChangeResult> prepared = [.. changes.Select((change, index) =>
             Prepared("c" + index, change.Kind, change.Field, change.Records))];
         return new ChangeListCompiler(Registry).CompileAsync(UserId, proposed, new HashSet<Guid>(),
-            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: earlier);
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => earlier);
     }
 
     [Theory]

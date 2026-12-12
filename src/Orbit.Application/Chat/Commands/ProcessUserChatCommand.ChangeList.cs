@@ -50,7 +50,6 @@ public partial class ProcessUserChatCommandHandler
         List<AiToolCall> ordered = [];
         var outcomes = new Dictionary<string, ToolCallOutcome>(StringComparer.Ordinal);
         var mark = results.Previews.MarkList();
-        var earlier = EarlierPreviewsOfTurn(results);
         var compiled = await new ChangeListCompiler(ai.ToolRegistry).CompileAsync(request.UserId, changes, askRecords,
             async (runnable, token) =>
             {
@@ -63,7 +62,7 @@ public partial class ProcessUserChatCommandHandler
             },
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
-                [.. prepared.Select(preview => preview.Id)]), earlier);
+                [.. prepared.Select(preview => preview.Id)]), () => EarlierPreviewsOfTurn(results));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);

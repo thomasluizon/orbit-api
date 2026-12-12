@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -86,5 +87,34 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+    }
+
+    /// <summary>
+    /// Round 1 previews the rename of one child with <c>update_habit</c> and does not end the turn. Round 2 renames the
+    /// four children with <c>bulk_update_habits</c> and deletes the other two. The write of round 2 covers and closes the
+    /// preview of round 1, so that preview is no contradiction: the list compiles and the turn ends with one preview.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_APreviewThatALaterWriteOfTheTurnClosesIsNoContradiction(string language)
+    {
+        var run = await RunChangeListAsync(language,
+            children => ChangeList(null, false, ("single", "update_habit", new { habit_id = children[0].Id.ToString(), title = RenameTitle })),
+            children => [ChangeList(null, true, DeleteChange("delete", children[4..]),
+                RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)],
+            arrange: (store, _) => HoldWritesIn(store, new UpdateHabitTool(_habitRepo, _userDateService, _mediator)),
+            tools: new UpdateHabitTool(_habitRepo, _userDateService, _mediator));
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(results => results).Where(result => !result.Success).SelectMany(ErrorsOf).Select(error => error.Code)
+            .Should().BeEmpty("the preview of the first list is closed, so it holds no record of the second list");
+        run.ToolResults.Should().ContainSingle("the first list continues and the second list ends the turn");
+        var preview = run.Result.Value.PendingOperations.Should().ContainSingle().Subject;
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "title")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[..4].Select(child => child.Id), "the rename of the first child is not lost");
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id));
+        (await run.Store.GetAwaitingAsync(UserId)).Should().ContainSingle();
     }
 }
