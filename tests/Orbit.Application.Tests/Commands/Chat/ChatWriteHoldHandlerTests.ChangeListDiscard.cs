@@ -35,9 +35,9 @@ public sealed partial class ChatWriteHoldHandlerTests
     /// discard is the person's request, so the turn ends with the Zinc preview closed, as a turn with no failed list closes it.
     /// </summary>
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_AFailedListKeepsTheDiscardOfAnEarlierPreviewThatAReadCallOfTheResponseMade(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_AFailedListKeepsTheDiscardOfAnEarlierPreviewThatAReadCallOfTheResponseMade(string language)
     {
         var parents = ParentAccount(language);
         var earlier = await PrepareEarlierZincAsync(parents);
@@ -60,7 +60,7 @@ public sealed partial class ChatWriteHoldHandlerTests
                     ("edit", "update_habit", new { habit_id = parents[1].Id, description = "Quiet time" }))),
                 Result.Success(new AiResponse { TextMessage = "Done." }));
 
-        var result = await CreateHandler(changeShape: shape).Handle(new(_userId, "Drop Zinc and describe Before Bed as quiet time."), default);
+        var result = await CreateHandler().Handle(new(_userId, "Drop Zinc and describe Before Bed as quiet time."), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
         forwarded[0].Should().Contain(item => item.Id == "discard" && item.Success, "the model learns that the discard succeeded");

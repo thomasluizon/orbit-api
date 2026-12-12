@@ -60,17 +60,17 @@ public partial class ProcessUserChatCommandHandlerTests
     /// explanation: the capacity refusal with its next step, or the text of the model for a denial.
     /// </summary>
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en", "capacity", false)]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR", "capacity", false)]
-    [InlineData(ChangeDeclarationShape.Kinds, "en", "capacity", true)]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR", "capacity", true)]
-    [InlineData(ChangeDeclarationShape.Kinds, "en", "denial", false)]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR", "denial", false)]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR", "denial", true)]
+    [InlineData("en", "capacity", false)]
+    [InlineData("pt-BR", "capacity", false)]
+    [InlineData("en", "capacity", true)]
+    [InlineData("pt-BR", "capacity", true)]
+    [InlineData("en", "denial", false)]
+    [InlineData("pt-BR", "denial", false)]
+    [InlineData("pt-BR", "denial", true)]
     public async Task ChangeList_ARefusalThatARepairCannotFixEndsWithItsExplanationAndNotTheNotPreparedAnswer(
-        ChangeDeclarationShape shape, string language, string refusal, bool withSibling)
+        string language, string refusal, bool withSibling)
     {
-        var run = await RunChangeListAsync(shape, language,
+        var run = await RunChangeListAsync(language,
             children => ChangeList(null, true,
                 [.. withSibling ? new[] { DeleteChange("delete", children[4..]) } : [], ("refused", RefusedTool, new { note = "one more habit" })]),
             _ => [Text(language)],
@@ -89,12 +89,12 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>A second list that the limit refuses ends the turn with the capacity answer, not with an empty answer.</summary>
     [Theory]
-    [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    public async Task ChangeList_ASecondListThatTheLimitRefusesEndsWithTheCapacityAnswer(ChangeDeclarationShape shape, string language)
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_ASecondListThatTheLimitRefusesEndsWithTheCapacityAnswer(string language)
     {
         var refused = () => ChangeList(null, true, ("refused", RefusedTool, new { note = "one more habit" }));
-        var run = await RunChangeListAsync(shape, language, _ => refused(), _ => [refused(), Text(language)],
+        var run = await RunChangeListAsync(language, _ => refused(), _ => [refused(), Text(language)],
             arrange: (_, _) => RefuseWritesOf(language, "capacity"),
             tools: [new RefusedChangeTool()]);
 

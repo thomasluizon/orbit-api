@@ -10,13 +10,12 @@ namespace Orbit.Application.Chat;
 /// </summary>
 public static class ChangeDeclarations
 {
+    /// <summary>The name of the retired list tool. No declaration uses it; a test pins that no catalog holds it.</summary>
     public const string WrapperName = "propose_changes";
     public const string PlanTitleArgument = "plan_title";
     public const string ChangesArgument = "changes";
 
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
-
-    private const string WrapperDescription = "Propose every account change of the request as one list. The server prepares the list as one unit: one approval preview for the changes that can share it, one preview for each other change, and nothing when a change has an error. It saves nothing before the person's approval.";
 
     private const string SharedInstruction = "The server prepares every change of one response as one unit and saves nothing before the person's approval. "
         + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again once. "
@@ -27,14 +26,10 @@ public static class ChangeDeclarations
         + "If a change returns HABIT_LIMIT_REACHED, explain the returned limit in the person's language. It applies to every plan; do not propose upgrading, deleting data or bypassing it. "
         + "Corrections to an earlier preview still use revise_pending_changes and preserve all unrelated fields and items.";
 
-    /// <summary>The prompt instruction of the shape, in place of <c>present_plan</c> and the write directive of the old path.</summary>
-    public static string Instruction(ChangeDeclarationShape shape) => shape == ChangeDeclarationShape.Wrapper
-        ? "Send every account change of the request in one propose_changes call: one item in changes for each change, with a short id that is unique in the list, its kind and the arguments of that kind. "
-            + $"Set {PlanTitleArgument} when the list holds two or more changes. Set {TerminalWriteDirective.CompleteArgument} to true when the list covers the entire request, and false when a read or a dependent change is still needed. "
-            + SharedInstruction
-        : "Send every account change of the request in one response: one call of its kind for each change. "
-            + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request, and false when a read or a dependent change is still needed. "
-            + SharedInstruction;
+    /// <summary>The prompt instruction of the change kinds, in place of <c>present_plan</c> and the write directive of the old path.</summary>
+    public static string Instruction() => "Send every account change of the request in one response: one call of its kind for each change. "
+        + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request, and false when a read or a dependent change is still needed. "
+        + SharedInstruction;
 
     /// <summary>The <c>plan_title</c> argument that each declaration of a change adds.</summary>
     public static JsonObject PlanTitleSchema() => new()
@@ -43,7 +38,7 @@ public static class ChangeDeclarations
         ["description"] = PlanTitleDescription
     };
 
-    /// <summary>Adds <c>plan_title</c> to the schema of one change kind of the kinds shape.</summary>
+    /// <summary>Adds <c>plan_title</c> to the schema of one change kind.</summary>
     public static object WithPlanTitle(object schema)
     {
         var root = JsonSerializer.SerializeToNode(schema)!.AsObject();
@@ -53,75 +48,16 @@ public static class ChangeDeclarations
         return root;
     }
 
-    /// <summary>
-    /// The <c>propose_changes</c> declaration: a list of changes, each an object with its id, its kind and the arguments
-    /// of that kind, one alternative for each kind. <paramref name="kinds"/> holds each kind with its description and
-    /// the schema of its arguments. <paramref name="controls"/> adds the completion and offer controls once, at the top.
-    /// </summary>
-    public static object Wrapper(IEnumerable<(string Kind, string Description, object Arguments)> kinds,
-        Func<object, object> controls) => new
-        {
-            name = WrapperName,
-            description = WrapperDescription,
-            parameters = controls(new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    [ChangesArgument] = new JsonObject
-                    {
-                        ["type"] = "array",
-                        ["minItems"] = 1,
-                        ["description"] = "Every change of the request.",
-                        ["items"] = new JsonObject
-                        {
-                            ["anyOf"] = new JsonArray([.. kinds.Select(kind => (JsonNode)new JsonObject
-                            {
-                                ["type"] = "object",
-                                ["description"] = kind.Description,
-                                ["properties"] = new JsonObject
-                                {
-                                    ["id"] = new JsonObject { ["type"] = "string", ["description"] = "A short id of this change, unique in the list." },
-                                    ["kind"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(kind.Kind) },
-                                    ["arguments"] = JsonSerializer.SerializeToNode(kind.Arguments)
-                                },
-                                ["required"] = new JsonArray("id", "kind", "arguments")
-                            })])
-                        }
-                    },
-                    [PlanTitleArgument] = PlanTitleSchema()
-                },
-                ["required"] = new JsonArray(ChangesArgument)
-            })
-        };
+    /// <summary>True when <paramref name="call"/> is a call of a change kind.</summary>
+    public static bool IsChangeCall(AiToolCall call, AiToolRegistry registry) =>
+        registry.GetTool(call.Name) is { } tool && ChangeKinds.IsKind(tool);
 
-    /// <summary>True when <paramref name="call"/> is a change call of <paramref name="shape"/>.</summary>
-    public static bool IsChangeCall(AiToolCall call, ChangeDeclarationShape shape, AiToolRegistry registry) =>
-        shape == ChangeDeclarationShape.Wrapper
-            ? call.Name == WrapperName
-            : registry.GetTool(call.Name) is { } tool && ChangeKinds.IsKind(tool);
+    /// <summary>The change of one change call: a kind call is one change with the id of the call.</summary>
+    public static IReadOnlyList<ProposedChange> Read(AiToolCall call) =>
+        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument))];
 
-    /// <summary>
-    /// The changes of one change call. A wrapper call holds the list; a change without a readable id gets the id of its
-    /// call and its place. A wrapper call with no readable list holds no change, which the round returns as a typed
-    /// error. A kind call is one change with the id of the call.
-    /// </summary>
-    public static IReadOnlyList<ProposedChange> Read(AiToolCall call, ChangeDeclarationShape shape)
-    {
-        if (shape == ChangeDeclarationShape.Kinds)
-            return [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument))];
-        if (call.Args.ValueKind != JsonValueKind.Object || !call.Args.TryGetProperty(ChangesArgument, out var changes)
-            || changes.ValueKind != JsonValueKind.Array)
-            return [];
-        return [.. changes.EnumerateArray().Select((change, index) => new ProposedChange(
-            change.ValueKind == JsonValueKind.Object && change.TryGetProperty("id", out var id)
-                && id.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(id.GetString())
-                ? id.GetString()! : $"{call.Id}/{index}",
-            change.ValueKind == JsonValueKind.Object && change.TryGetProperty("kind", out var kind)
-                && kind.ValueKind == JsonValueKind.String ? kind.GetString()! : string.Empty,
-            change.ValueKind == JsonValueKind.Object && change.TryGetProperty("arguments", out var arguments)
-                ? arguments.Clone() : default))];
-    }
+    /// <summary>The change of one change call. The shape has one value left; the follow-up part removes this overload.</summary>
+    public static IReadOnlyList<ProposedChange> Read(AiToolCall call, ChangeDeclarationShape shape) => Read(call);
 
     /// <summary>The first plan title of the change calls of one response.</summary>
     public static string? PlanTitle(IEnumerable<AiToolCall> calls) => calls

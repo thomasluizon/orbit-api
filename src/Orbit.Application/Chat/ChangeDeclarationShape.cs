@@ -8,6 +8,6 @@ public enum ChangeDeclarationShape
     /// <summary>One tool for each change kind. The calls of one response form its change list.</summary>
     Kinds,
 
-    /// <summary>One <c>propose_changes</c> tool that holds the change list.</summary>
+    /// <summary>Retired. No code declares or reads this shape. The follow-up part deletes the enum.</summary>
     Wrapper
 }
