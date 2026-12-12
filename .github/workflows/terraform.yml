@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - infra/**
+      - '**.md'
       - .github/workflows/terraform.yml
       - .github/workflows/staging-reseed.yml
       - .github/workflows/staging-postgres-access-reconcile.yml
