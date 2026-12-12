@@ -49,51 +49,35 @@ export async function readHealth(baseUrl, fetchImpl = fetch, timeoutMs = 30_000)
   }
 }
 
-/** The budget and the interval of `tools/verify-release-health.mjs`, which polls /health for the released commit. */
-export const pollDefaults = { budgetMs: 180_000, intervalMs: 5000, attemptTimeoutMs: 10_000 }
+/** The budget and the interval of `tools/verify-release-health.mjs`. An old instance can still answer while Render switches. */
+export const pollDefaults = { budgetMs: 180_000, intervalMs: 5000 }
 
-/**
- * Reads the library side until it serves the released commit. Render switches instances during a deploy, so an old
- * instance can still answer for a while after /health serves the new commit. Each failed read is retried until the
- * budget ends, then the error names the attempts, the elapsed time and the last answer.
- */
-async function readReleased(url, sha, fetchImpl, options) {
-  const { budgetMs, intervalMs, attemptTimeoutMs } = { ...pollDefaults, ...options }
+async function readReleased(baseUrl, sha, fetchImpl, { budgetMs, intervalMs } = pollDefaults) {
   const started = performance.now()
-  const deadline = started + budgetMs
+  const left = () => Math.max(0, Math.floor(budgetMs - (performance.now() - started)))
   let attempts = 0
-  let last = 'no answer'
-  while (true) {
-    const timeout = Math.floor(Math.min(attemptTimeoutMs, deadline - performance.now()))
-    if (timeout < 1) break
+  let last
+  do {
     attempts += 1
     try {
-      const health = await readHealth(url, fetchImpl, timeout)
-      if (health.missing) {
-        last = `${health.url} is missing; the released build must serve it`
-      } else if (health.body?.commit === sha) {
-        return health
-      } else {
-        last = `${health.url} serves commit ${health.body?.commit}, not ${sha}`
-      }
+      const health = await readHealth(baseUrl, fetchImpl, Math.max(1, Math.min(10_000, left())))
+      if (health.body?.commit === sha) return health
+      last = health.missing ? `${health.url} is missing; the released build must serve it` : `${health.url} serves commit ${health.body?.commit}, not ${sha}`
     } catch (error) {
       last = error.message
     }
-    const remaining = deadline - performance.now()
-    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, remaining)))
-  }
-  const elapsed = ((performance.now() - started) / 1000).toFixed(3)
-  throw new Error(`${last} (attempts=${attempts} elapsed=${elapsed}s)`)
+    await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, left())))
+  } while (left() > 0)
+  throw new Error(`${last} (attempts=${attempts} elapsed=${((performance.now() - started) / 1000).toFixed(3)}s)`)
 }
 
 /**
  * Compares the Stripe.net version that the released commit serves at libraryUrl with the webhook endpoint versions that
  * endpointUrl reads from its Stripe account. Production before a deploy reads its endpoints from the build that runs now.
  * That build can predate /health/stripe after a rollback, so a missing route on another URL only warns.
- * The library side polls until it serves the released commit. The endpoint side reads once.
  */
-export async function verify(libraryUrl, endpointUrl, sha, fetchImpl = fetch, options = {}) {
-  const library = await readReleased(libraryUrl, sha, fetchImpl, options)
+export async function verify(libraryUrl, endpointUrl, sha, fetchImpl = fetch, poll = pollDefaults) {
+  const library = await readReleased(libraryUrl, sha, fetchImpl, poll)
   const libraryVersion = stripeCheck(library.body, library.url).data?.libraryApiVersion
   if (typeof libraryVersion !== 'string' || !libraryVersion) throw new Error(`${library.url} reports no libraryApiVersion`)
 
@@ -121,12 +105,12 @@ export function printable(text) {
 }
 
 /** The one log line of a run, as a GitHub workflow command when it is a warning or an error. */
-export async function outcome(libraryUrl, endpointUrl, sha, fetchImpl = fetch, options = {}) {
+export async function outcome(libraryUrl, endpointUrl, sha, fetchImpl = fetch, poll = pollDefaults) {
   try {
     if (!libraryUrl || !endpointUrl || !/^[a-f0-9]{40}$/.test(sha ?? '')) {
       throw new Error('Usage: COMMIT_SHA=<sha> stripe-webhook-version.mjs <library-base-url> <endpoint-base-url>')
     }
-    const result = await verify(libraryUrl, endpointUrl, sha, fetchImpl, options)
+    const result = await verify(libraryUrl, endpointUrl, sha, fetchImpl, poll)
     return { failed: false, line: result.warning ? `::warning::${printable(result.warning)}` : printable(result.message) }
   } catch (error) {
     return { failed: true, line: `::error::${printable(error.message)}` }

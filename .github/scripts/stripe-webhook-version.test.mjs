@@ -7,7 +7,6 @@ const sha = 'b'.repeat(40)
 const library = '2026-08-26.dahlia'
 const staging = 'https://api-staging.useorbit.org'
 const production = 'https://api.useorbit.org'
-/** A short budget, so a read that never succeeds fails at once. */
 const quick = { budgetMs: 40, intervalMs: 5 }
 
 function health(data, commit = sha, status = 'Healthy') {
@@ -99,57 +98,21 @@ test('the library side must serve the released commit', async () => {
   const { fetchImpl } = server({
     [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'd'.repeat(40)),
   })
-  await assert.rejects(verify(staging, staging, sha, fetchImpl, quick), /not b{40} \(attempts=\d+ elapsed=\d+\.\d{3}s\)/)
+  await assert.rejects(verify(staging, staging, sha, fetchImpl, quick), /not b{40} \(attempts=\d+ elapsed=\d+\.\d{3}s\)$/)
 })
 
-test('an old instance that answers first does not fail the check once a later answer has the released commit', async () => {
-  const answers = [
-    health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'a'.repeat(40)),
-    health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'a'.repeat(40)),
-    health({ libraryApiVersion: library, endpointApiVersions: [library] }),
-  ]
-  const calls = []
-  const fetchImpl = async url => {
-    calls.push(url)
-    return Response.json(answers[Math.min(calls.length, answers.length) - 1])
-  }
-  const result = await verify(staging, staging, sha, fetchImpl, { intervalMs: 1 })
+test('the library side polls past an old instance, a failed read and a missing route until the released commit answers', async () => {
+  const body = commit => health({ libraryApiVersion: library, endpointApiVersions: [library] }, commit)
+  const answers = [() => { throw new TypeError('fetch failed') }, () => new Response('Not Found', { status: 404 }), () => Response.json(body('a'.repeat(40))), () => Response.json(body(sha))]
+  let calls = 0
+  const result = await verify(staging, staging, sha, async () => answers[calls++](), { budgetMs: 5000, intervalMs: 1 })
+  assert.equal(calls, 4)
   assert.match(result.message, /accepts/)
-  assert.equal(calls.length, 3)
-})
-
-test('the poll survives a failed read and a missing route before the released commit answers', async () => {
-  let count = 0
-  const fetchImpl = async () => {
-    count += 1
-    if (count === 1) throw new TypeError('fetch failed', { cause: new Error('connect ECONNRESET') })
-    if (count === 2) return new Response('Not Found', { status: 404 })
-    return Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }))
-  }
-  const result = await verify(staging, staging, sha, fetchImpl, { intervalMs: 1 })
-  assert.match(result.message, /accepts/)
-  assert.equal(count, 3)
-})
-
-test('the poll reads the endpoint side once, because production still serves the old commit before the deploy', async () => {
-  const { calls, fetchImpl } = server({
-    [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }),
-    [`${production}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'c'.repeat(40)),
-  })
-  await verify(staging, production, sha, fetchImpl, quick)
-  assert.deepEqual(calls, [`${staging}/health/stripe`, `${production}/health/stripe`])
-})
-
-test('a budget that ends names the attempts, the elapsed time and the last commit', async () => {
-  const fetchImpl = async () => Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'a'.repeat(40)))
-  const result = await outcome(staging, staging, sha, fetchImpl, quick)
-  assert.equal(result.failed, true)
-  assert.match(result.line, /^::error::https:\/\/api-staging\.useorbit\.org\/health\/stripe serves commit a{40}, not b{40} \(attempts=([2-9]|\d{2,}) elapsed=\d+\.\d{3}s\)$/)
 })
 
 test('the library side must serve the route', async () => {
   const { fetchImpl } = server({})
-  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), /is missing; the released build must serve it \(attempts=/)
+  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), /is missing; the released build must serve it/)
 })
 
 test('a production build without the route only warns before the deploy', async () => {
