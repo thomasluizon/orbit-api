@@ -33,6 +33,8 @@ public partial class ProcessUserChatCommandHandler
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
             return error;
+        if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
+            return TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated });
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
             ? await IssueAskBlockAsync(call, card.Definition, request, results, user, ct)
             : TypedAskError(call, "ask_form_unsupported");
@@ -59,6 +61,25 @@ public partial class ProcessUserChatCommandHandler
         && args.TryGetProperty(AskTool.AboutArgument, out var about) && about.ValueKind == JsonValueKind.Array
             ? [.. about.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() ?? string.Empty : string.Empty)]
             : null;
+
+    /// <summary>
+    /// After the person answered a choice about records in this turn, a new question about the same records asks the same
+    /// decision again. The typed error tells the model to prepare the preview from the answer.
+    /// </summary>
+    private static string? ChangePlanRepeatedDecisionError(AiBlockDefinition definition, ToolExecutionAccumulator results)
+    {
+        if (results.AnsweredTargetIds.Count == 0)
+            return null;
+        var targets = definition.Form switch
+        {
+            AiBlockKinds.Choice => definition.Options.SelectMany(AiChoiceSelection.TargetsOf),
+            AiBlockKinds.Question => (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Id),
+            _ => definition.Items.Select(item => item.Id)
+        };
+        return targets.Any(target => Guid.TryParse(target, out var id) && results.AnsweredTargetIds.Contains(id))
+            ? "The person already answered this decision, and the answer covers these records. Do not ask it again, from another side or as a confirmation. Prepare the change for the chosen record with the matching write tool."
+            : null;
+    }
 
     private sealed record RecordsCardVerdict(AiBlockDefinition? Definition, ToolCallOutcome? Error);
 
