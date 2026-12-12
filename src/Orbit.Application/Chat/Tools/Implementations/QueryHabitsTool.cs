@@ -69,7 +69,7 @@ public class QueryHabitsTool(
         string? Tag);
 
     private sealed record ScheduleContext(DateOnly Date, HabitTodaySnapshot Facts);
-    private sealed record HabitQueryResult(IReadOnlyList<Habit> Habits, ScheduleContext? Schedule);
+    private sealed record HabitQueryResult(IReadOnlyList<Habit> Habits, ScheduleContext? Schedule, IReadOnlyDictionary<Guid, int> AppListRank);
 
     internal async Task<Orbit.Domain.Common.Result<(DateOnly Today, IReadOnlyList<Habit> Habits)>> ReadRestartSetAsync(
         Guid userId, CancellationToken ct)
@@ -111,12 +111,12 @@ public class QueryHabitsTool(
         var children = allHabits.ToLookup(habit => habit.ParentHabitId);
         var rows = new List<HabitListCardItem>();
         foreach (var root in allHabits.Where(h => h.ParentHabitId is null || !returnedIds.Contains(h.ParentHabitId.Value))
-            .OrderBy(h => h.Position).ThenBy(h => h.Id))
+            .OrderBy(h => query.AppListRank.GetValueOrDefault(h.Id, int.MaxValue)))
             AppendReadRows(root, 0, rows, children, query.Schedule, today, includeSubs, parentTitles);
         var (page, pageHabits) = await ReadPageAsync(args, userId, rows, filters.Search, today, includeMetrics, limit, ct);
         var output = pageHabits.Count == 0 && query.Schedule is null
             ? "No habits found matching the given filters."
-            : BuildOutput(pageHabits, today, user.WeekStartDay, includeMetrics, query.Schedule, parentTitles);
+            : BuildOutput(pageHabits, today, user.WeekStartDay, includeMetrics, query.Schedule, parentTitles, query.AppListRank);
         return new ToolResult(true, EntityName: output,
             Payload: new HabitListCard(query.Schedule is null ? "all" : query.Schedule.Date == today ? "today" : "date",
                 page,
@@ -186,7 +186,7 @@ public class QueryHabitsTool(
             habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
             schedule is null ? null : schedule.Facts.SkippedIds.Contains(habit.Id)));
         if (includeSubs)
-            foreach (var child in children[habit.Id].OrderBy(item => item.Position).ThenBy(item => item.Id))
+            foreach (var child in HabitAppListOrder.Level(children[habit.Id]))
                 AppendReadRows(child, depth + 1, rows, children, schedule, today, true, parentTitles);
     }
 
@@ -256,8 +256,9 @@ public class QueryHabitsTool(
         var normalizedSearch = NormalizeSearchValue(f.Search);
         var normalizedTag = NormalizeSearchValue(f.Tag);
 
-        var habits = await LoadCandidatesAsync(userId, f, today, ct, useTurnSnapshot);
-        habits = habits.Where(habit => normalizedSearch is null || HabitNameMatcher.Matches(habit.Title, normalizedSearch)).ToList();
+        var (account, candidates) = await LoadCandidatesAsync(userId, f, today, ct, useTurnSnapshot);
+        var rank = AppListRank(account);
+        var habits = candidates.Where(habit => normalizedSearch is null || HabitNameMatcher.Matches(habit.Title, normalizedSearch)).ToList();
         if (normalizedTag is not null && habits.Count > 0)
         {
             var ids = habits.Select(habit => habit.Id).ToArray();
@@ -276,18 +277,28 @@ public class QueryHabitsTool(
                     || f.IsCompleted is null && schedule.SkippedIds.Contains(h.Id))
                 && (f.IsCompleted != false || !schedule.SkippedIds.Contains(h.Id))
                 && (f.IsCompleted is null || schedule.DoneTodayIds.Contains(h.Id) == f.IsCompleted.Value));
-            return new HabitQueryResult(scheduled.ToList(), new ScheduleContext(date, schedule));
+            return new HabitQueryResult(scheduled.ToList(), new ScheduleContext(date, schedule), rank);
         }
 
         var expectedCompletion = f.IsCompleted ?? false;
         return new HabitQueryResult(habits
             .Where(h => h.IsCompleted == expectedCompletion)
-            .ToList(), null);
+            .ToList(), null, rank);
+    }
+
+    /// <summary>The place of each habit of the whole account in the app list, so a filter that drops a parent keeps the order.</summary>
+    private static Dictionary<Guid, int> AppListRank(IReadOnlyList<Habit> account)
+    {
+        var ordered = HabitAppListOrder.Order(account);
+        var rank = new Dictionary<Guid, int>(ordered.Count);
+        for (var index = 0; index < ordered.Count; index++)
+            rank[ordered[index].Id] = index;
+        return rank;
     }
 
     public sealed record HabitTagNames(Guid Id, string[] Names);
 
-    private async Task<IReadOnlyList<Habit>> LoadCandidatesAsync(Guid userId, HabitFilters f,
+    private async Task<(IReadOnlyList<Habit> Account, IReadOnlyList<Habit> Candidates)> LoadCandidatesAsync(Guid userId, HabitFilters f,
         DateOnly today, CancellationToken ct, bool useTurnSnapshot)
     {
         async Task<IReadOnlyList<Habit>> LoadAsync()
@@ -298,11 +309,11 @@ public class QueryHabitsTool(
         }
         var scope = useTurnSnapshot ? ChatTurnReadScope.For(userId) : null;
         var habits = scope is null ? await LoadAsync() : await scope.ReadHabitsAsync(habitRepository, today, false, ct);
-        return habits.Where(h => (f.IsGeneral == null || (h.Schedule == HabitSchedule.General) == f.IsGeneral.Value)
+        return (habits, habits.Where(h => (f.IsGeneral == null || (h.Schedule == HabitSchedule.General) == f.IsGeneral.Value)
                 && (f.IsBadHabit == null || h.IsBadHabit == f.IsBadHabit.Value)
                 && (!f.FrequencyOneTime || h.Schedule == HabitSchedule.OneTime || h.Schedule == HabitSchedule.General)
                 && (f.Frequency == null || h.FrequencyUnit == f.Frequency.Value)
-                && (!f.Date.HasValue || h.Schedule != HabitSchedule.General)).ToArray();
+                && (!f.Date.HasValue || h.Schedule != HabitSchedule.General)).ToArray());
     }
 
     private static IQueryable<Habit> IncludeCandidates(IQueryable<Habit> query, DateOnly today, bool includeMetrics)
@@ -326,7 +337,8 @@ public class QueryHabitsTool(
         int weekStartDay,
         bool includeMetrics,
         ScheduleContext? schedule,
-        IReadOnlyDictionary<Guid, string> parentTitles)
+        IReadOnlyDictionary<Guid, string> parentTitles,
+        IReadOnlyDictionary<Guid, int> appListRank)
     {
         var sb = new StringBuilder();
         var ids = results.Select(habit => habit.Id).ToHashSet();
@@ -342,7 +354,7 @@ public class QueryHabitsTool(
             sb.AppendLine("No habits found matching the given filters.");
         sb.AppendLine();
 
-        var suffixes = SiblingTitleDisambiguator.ComputeSuffixes(results);
+        var suffixes = SiblingTitleDisambiguator.ComputeSuffixes([.. results.OrderBy(habit => appListRank.GetValueOrDefault(habit.Id, int.MaxValue))]);
         foreach (var habit in results)
         {
             sb.AppendLine(BuildHabitLine(

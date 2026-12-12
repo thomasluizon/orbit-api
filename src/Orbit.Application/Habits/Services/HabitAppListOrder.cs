@@ -43,7 +43,8 @@ public static class HabitAppListOrder
         return [.. Order(habits).Where(habit => titleKey(habit.Title) == key)];
     }
 
-    private static IEnumerable<Habit> Level(IEnumerable<Habit> habits) => habits
+    /// <summary>The order of the habits of one level of the app list, such as the children of one parent.</summary>
+    public static IEnumerable<Habit> Level(IEnumerable<Habit> habits) => habits
         .OrderBy(habit => habit.Position ?? int.MaxValue)
         .ThenBy(habit => habit.CreatedAtUtc)
         .ThenBy(habit => habit.Id);
