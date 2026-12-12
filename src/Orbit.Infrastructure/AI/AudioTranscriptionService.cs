@@ -79,10 +79,15 @@ public sealed partial class AudioTranscriptionService : IAudioTranscriptionServi
             var transcription = await CreateClient(account).TranscribeAudioAsync(
                 audio,
                 fileName,
-                new AudioTranscriptionOptions { Language = language },
+                new AudioTranscriptionOptions
+                {
+                    Language = language,
+                    ResponseFormat = AudioTranscriptionFormat.Verbose,
+                    TimestampGranularities = AudioTimestampGranularities.Segment
+                },
                 cancellationToken);
 
-            var text = transcription.Value.Text?.Trim();
+            var text = SpokenText(transcription.Value);
 
             if (string.IsNullOrWhiteSpace(text))
                 return Result.Failure<string>(ErrorMessages.AudioTranscriptionEmpty);
@@ -123,6 +128,26 @@ public sealed partial class AudioTranscriptionService : IAudioTranscriptionServi
             context?.Dispose();
         }
     }
+
+    /// <summary>
+    /// Whisper invents text on silence. A segment is dropped when it passes the silence rule of openai/whisper
+    /// (transcribe.py): <c>no_speech_prob</c> above <see cref="NoSpeechThreshold"/> and <c>avg_logprob</c> below
+    /// <see cref="LogProbThreshold"/>. A response with no segment is treated as silence.
+    /// </summary>
+    internal static string? SpokenText(AudioTranscription transcription)
+    {
+        var spoken = transcription.Segments
+            .Where(segment => !IsSilence(segment))
+            .Select(segment => segment.Text?.Trim())
+            .Where(text => !string.IsNullOrWhiteSpace(text));
+        return string.Join(' ', spoken);
+    }
+
+    private static bool IsSilence(TranscribedSegment segment) =>
+        segment.NoSpeechProbability > NoSpeechThreshold && segment.AverageLogProbability < LogProbThreshold;
+
+    internal const float NoSpeechThreshold = 0.6f;
+    internal const float LogProbThreshold = -1.0f;
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Audio transcription failed")]
     private static partial void LogTranscriptionFailed(ILogger logger, Exception ex);
