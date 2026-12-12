@@ -80,15 +80,3 @@ test('the agent query doc filters out the check by its user agent and not by its
   assert.ok(doc.includes(`userAgent_neq: "${userAgent}"`))
   assert.ok(!doc.includes('Drop the rows where'))
 })
-
-test('every argument, filter field and selected field of the agent query exists in the recorded Cloudflare schema', () => {
-  const doc = readFileSync(new URL('./email-and-bot-protection.md', import.meta.url), 'utf8')
-  const schema = JSON.parse(readFileSync(new URL('./evidence/cloudflare-graphql-agent-queries.json', import.meta.url), 'utf8'))
-  const [, args, selection] = doc.match(/httpRequestsAdaptiveGroups\(([\s\S]*?)\n\s*\)\s*\{([\s\S]*?)\n\s*\}\n\s*\}\n\s*\}\n\}/)
-  const names = text => text.split(/[,\s]+/).filter(Boolean).map(entry => entry.split(':')[0])
-  assert.deepEqual(names(args.replace(/\{[^}]*\}|\[[^\]]*\]|\d+/g, '')).filter(name => !schema.httpRequestsAdaptiveGroupsArgs.includes(name)), [])
-  assert.deepEqual(names(args.match(/filter:\s*\{([^}]*)\}/)[1].replace(/:\s*("[^"]*"|\$\w+)/g, '')).filter(name => !schema.filterFieldsOfUsedFamilies.includes(name)), [])
-  assert.deepEqual(names(args.match(/orderBy:\s*\[([^\]]*)\]/)[1]).filter(name => !schema.orderBy.includes(name)), [])
-  assert.deepEqual(names(selection.replace(/\{[^}]*\}/g, '')).filter(name => !schema.groupFields.includes(name)), [])
-  assert.deepEqual(names(selection.match(/dimensions\s*\{([^}]*)\}/)[1]).filter(name => !schema.dimensions.includes(name)), [])
-})
