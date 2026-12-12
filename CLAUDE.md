@@ -4,7 +4,9 @@ The REST API of Orbit. It runs at `api.useorbit.org`.
 
 ## Stack
 
-.NET 10, C# 14, PostgreSQL through EF Core 10, MediatR 14, FluentValidation 12, JWT Bearer, OpenAI .NET SDK 2.15.0 (Responses API, GPT-6 Luna at low reasoning), Stripe.net 52, Firebase Admin SDK (FCM), Lib.Net.Http.WebPush (VAPID).
+.NET, C#, PostgreSQL through EF Core, MediatR, FluentValidation, JWT Bearer, OpenAI .NET SDK (Responses API, GPT-6 Luna at low reasoning), Stripe.net, Firebase Admin SDK (FCM), Lib.Net.Http.WebPush (VAPID).
+
+Never upgrade `Stripe.net` to a new major version without a new webhook endpoint. An endpoint keeps the API version of its creation.
 
 ## Architecture
 
@@ -37,8 +39,7 @@ Make a DTO change append-only and deploy the API first. A breaking change uses e
 
 ## Git workflow
 
-- Name a branch `feature/`, `fix/` or `chore/`. Squash merge only. Never reuse a merged branch.
-- Never use `--no-verify` or `--no-gpg-sign`.
+- Name a branch `feature/`, `fix/` or `chore/`. Never reuse a merged branch.
 - Write `Tracks <ticket repository>#N` in the pull request body, with the ticket repository named as in `.claude/orchestrator.json` of orbit-ui-mobile. Never write `Closes`.
 - The server refuses an admin merge and a direct push to `main`. If a merge needs an override, stop and ask the owner.
 - The Pullfrog prompt lives in its console. It changes only by an owner decision.
