@@ -159,6 +159,22 @@ public class ActiveHabitsSectionTests
     }
 
     [Fact]
+    public void Build_RepeatedChildren_NumberEachPlaceInTheAppListOrder()
+    {
+        var parent = CreateHabit("Water");
+        var unplaced = CreateHabit("Water - 710ml", parentId: parent.Id);
+        var placed = CreateHabit("Water - 710ml", parentId: parent.Id);
+        placed.SetPosition(0);
+        var context = CreateContext(habits: [parent, unplaced, placed]);
+
+        var lines = _sut.Build(context).Split('\n');
+
+        lines.Should().Contain(line => line.Contains(placed.Id.ToString()) && line.Contains("(1 of 2)"));
+        lines.Should().Contain(line => line.Contains(unplaced.Id.ToString()) && line.Contains("(2 of 2)"));
+        lines.Should().Contain(line => line.Contains("the last two are N-1 of N and N of N"));
+    }
+
+    [Fact]
     public void Build_CompletedHabit_IsExcludedFromIndex()
     {
         var oneTimeHabit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime,
