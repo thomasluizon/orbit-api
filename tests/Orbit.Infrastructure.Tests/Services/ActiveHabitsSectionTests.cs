@@ -236,6 +236,43 @@ public class ActiveHabitsSectionTests
         read.Should().Contain(line => line.Contains(underSecond.Id.ToString()) && line.Contains("(2 of 2)"));
     }
 
+    [Theory]
+    [InlineData("{\"search\":\"710ml\"}", false)]
+    [InlineData("{\"is_bad_habit\":true}", true)]
+    public async Task QueryHabits_FilterThatDropsTheParents_KeepsTheAppListPlaces(string arguments, bool checksRowOrder)
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var user = User.Create("Reader", "dropped-parents@example.test").Value;
+        Habit Make(string title, Guid? parentId, int position)
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+                user.Id, title, FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: parentId, IsBadHabit: title.StartsWith("Water", StringComparison.Ordinal))).Value;
+            habit.SetPosition(position);
+            return habit;
+        }
+        var morning = Make("Morning", null, 0);
+        var evening = Make("Evening", null, 1);
+        var stretch = Make("Stretch", morning.Id, 0);
+        var morningWater = Make("Water - 710ml", morning.Id, 1);
+        var eveningWater = Make("Water - 710ml", evening.Id, 0);
+        factory.Context.Users.Add(user);
+        factory.Context.Habits.AddRange(morning, evening, stretch, morningWater, eveningWater);
+        await factory.Context.SaveChangesAsync();
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
+        var tool = new QueryHabitsTool(new GenericRepository<Habit>(factory.Context), new GenericRepository<User>(factory.Context),
+            dates, new HabitScheduleLogReader(factory.Context));
+
+        var read = (await tool.ExecuteAsync(JsonDocument.Parse(arguments).RootElement, user.Id, default)).EntityName!.Split('\n');
+
+        var morningLine = Array.FindIndex(read, line => line.Contains(morningWater.Id.ToString()));
+        var eveningLine = Array.FindIndex(read, line => line.Contains(eveningWater.Id.ToString()));
+        read[morningLine].Should().Contain("(1 of 2)");
+        read[eveningLine].Should().Contain("(2 of 2)");
+        if (checksRowOrder)
+            morningLine.Should().BeLessThan(eveningLine);
+    }
+
     [Fact]
     public void Build_CompletedHabit_IsExcludedFromIndex()
     {
