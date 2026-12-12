@@ -73,8 +73,7 @@ public partial class ProcessUserChatCommandHandler
         var targets = definition.Form switch
         {
             AiBlockKinds.Choice => definition.Options.SelectMany(AiChoiceSelection.TargetsOf),
-            AiBlockKinds.Question => (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Id),
-            _ => definition.Items.Select(item => item.Id)
+            _ => (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Id)
         };
         return targets.Any(target => Guid.TryParse(target, out var id) && results.AnsweredTargetIds.Contains(id))
             ? "The person already answered this decision, and the answer covers these records. Do not ask it again, from another side or as a confirmation. Prepare the change for the chosen record with the matching write tool."

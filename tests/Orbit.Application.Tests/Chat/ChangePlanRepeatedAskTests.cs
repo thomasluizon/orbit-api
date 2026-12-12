@@ -17,16 +17,21 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
-    [Fact]
-    public async Task ChangePlanAsk_AfterTheChoiceIsAnsweredTheSameRecordsAreNotAskedAgain()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(5)]
+    public async Task ChangePlanAsk_AfterTheChoiceIsAnsweredTheSameRecordsAreNotAskedAgain(int count)
     {
         EnableChangePlan();
         SetupUserAndPayGate();
         _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
-        var habits = new[] { CreateHabit("Walk"), CreateHabit("Walk") };
+        var habits = Enumerable.Range(0, count).Select(_ => CreateHabit("Walk")).ToArray();
         SetupSelectionHabits(habits);
-        var block = IssuedAiBlock.Create(UserId, new("choice", "Which walk?",
-            habits.Select((habit, index) => new AiBlockOption(habit.Id.ToString(), habit.Title, $"{index + 1} of 2")).ToArray(), []));
+        var block = IssuedAiBlock.Create(UserId, count <= 4
+            ? new("choice", "Which walk?",
+                habits.Select((habit, index) => new AiBlockOption(habit.Id.ToString(), habit.Title, $"{index + 1} of {count}")).ToArray(), [])
+            : new("question", string.Empty, [], [], Questions: [new AiQuestion("records", "singleChoice", "Which walk?",
+                [.. habits.Select(habit => new AiQuestionOption(habit.Id.ToString(), habit.Title))])]));
         _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
         _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
@@ -54,7 +59,9 @@ public partial class ProcessUserChatCommandHandlerTests
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Ready." }));
 
-        var result = await handler.Handle(new(UserId, "Answer", BlockAnswer: new(block.Id, [habits[1].Id.ToString()]),
+        var result = await handler.Handle(new(UserId, "Answer", BlockAnswer: count <= 4
+                ? new(block.Id, [habits[1].Id.ToString()])
+                : new(block.Id, [], Answers: [new("records", [habits[1].Id.ToString()])]),
             ClientContext: new(SupportsParts: true, PartKinds: ["choice", "question"])), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
