@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
-const healthy = { status: "Healthy", commit: "49c0442128380129c5bfe7749c7baf62c4e5bcf9" }
-const stale = { ...healthy, commit: "377eca519ab8d5e5f5eb41b05b448f42db88d589" }
+const healthy = { status: "Healthy", commit: "66bb9f0bc5734ac05592091be7b803c98a949d8a" }
+const stale = { ...healthy, commit: "15067e9e230fe7dd7d595cfe0cbac3f2396dbe57" }
 const step = "Verify API health and live commit"
 
 function healthScript(name) {
@@ -70,48 +70,37 @@ globalThis.fetch = async url => {
   }
 }
 
-test("a Healthy stale instance converges on the next probe", () => {
-  const result = replay(step, [{ body: stale }, { body: healthy }])
-  assert.equal(result.status, 0, result.stdout + result.stderr)
-  assert.equal(result.calls.length, 2)
-  assert.deepEqual(result.waits, [5000])
-  assert.equal(result.elapsed, 5000)
-})
-
-test("the first matching response finishes immediately", () => {
+test("the first matching response does not finish before the hold ends", () => {
   const result = replay(step, [{ body: healthy }])
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.calls.length, 1)
-  assert.deepEqual(result.waits, [])
-  assert.equal(result.elapsed, 0)
-  assert.match(result.stdout, /attempts=1 elapsed=0\.000s/)
+  assert.equal(result.calls.length, 13)
+  assert.equal(result.elapsed, 60_000)
+  assert.match(result.stdout, /attempts=13 elapsed=60\.000s held=60\.000s result=healthy-target/)
   assert.equal(result.calls[0].url, "https://api.useorbit.org/health")
 })
 
-for (const [kind, entry] of [
-  ["stale", { body: stale }],
-  ["unhealthy", { body: { ...healthy, status: "Unhealthy" } }],
-  ["malformed JSON", { raw: "private invalid JSON" }],
-  ["transport error", { transport: true }],
-]) {
-  test(`persistent ${kind} exhausts the single deadline`, () => {
+test("a target that never holds exhausts the deadline", () => {
+  const result = replay(step, Array.from({ length: 48 }, (_, index) => ({ body: index % 2 ? stale : healthy })))
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.equal(result.elapsed, 240_000)
+})
+
+for (const [kind, entry] of [["stale", { body: stale }], ["unhealthy", { body: { ...healthy, status: "Unhealthy" } }], ["HTTP error", { body: healthy, http: 502 }],
+  ["malformed JSON", { raw: "private invalid JSON" }], ["transport error", { transport: true }]]) {
+  test(`${kind} starts the hold again, and persistent ${kind} exhausts the single deadline`, () => {
+    const restarted = replay(step, [{ body: healthy }, entry, { body: healthy }])
+    assert.equal(restarted.status, 0, restarted.stdout + restarted.stderr)
+    assert.deepEqual([restarted.calls.length, restarted.elapsed], [15, 70_000])
     const result = replay(step, [entry])
     assert.equal(result.status, 1, result.stdout + result.stderr)
-    assert.equal(result.elapsed, 180_000)
-    assert.equal(result.calls.length, 36)
-    assert.equal(result.waits.length, 36)
-    assert.ok(result.calls.every(call => call.timeout === Math.min(10_000, 180_000 - call.start) && call.start < 180_000))
-    assert.match(result.stderr, new RegExp(`expected=${healthy.commit} status=\\S+ commit=\\S+ attempts=36 elapsed=180\\.000s`))
+    assert.equal(result.elapsed, 240_000)
+    assert.equal(result.calls.length, 48)
+    assert.equal(result.waits.length, 48)
+    assert.ok(result.calls.every(call => call.timeout === Math.min(10_000, 240_000 - call.start) && call.start < 240_000))
+    assert.match(result.stderr, new RegExp(`expected=${healthy.commit} status=\\S+ commit=\\S+ attempts=48 elapsed=240\\.000s`))
     assert.doesNotMatch(result.stdout + result.stderr, /private|description|background-services|Database reachable/)
   })
 }
-
-test("a wrong target never accepts a prefix or another commit", () => {
-  const result = replay(step, [{ body: healthy }], stale.commit)
-  assert.equal(result.status, 1)
-  assert.equal(result.elapsed, 180_000)
-  assert.match(result.stderr, new RegExp(`expected=${stale.commit} status=Healthy commit=${healthy.commit}`))
-})
 
 test("diagnostics exclude arbitrary values and descriptions", () => {
   const result = replay(step, [{ body: { ...healthy, status: "private\n::error::injected", commit: "private".repeat(1000) } }])
