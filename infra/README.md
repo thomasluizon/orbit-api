@@ -14,13 +14,12 @@
 - [Production database access](#production-database-access)
 - [Production web routing](#production-web-routing)
 - [API release admission](#api-release-admission)
-- [Stripe webhook endpoint version](#stripe-webhook-endpoint-version)
 - [Store-review sign-in](#store-review-sign-in)
 - [Migration lock budget](#migration-lock-budget)
 - [Production plan monitor](#production-plan-monitor)
 - [Landing content security policy](#landing-content-security-policy)
 
-[staging.md](staging.md) covers the staging reseed, the staging database access, and the staging pinger. [email-and-bot-protection.md](email-and-bot-protection.md) covers SES, the dead-letter queue, Turnstile, and the DNS check.
+[stripe-webhook-version.md](stripe-webhook-version.md) covers the Stripe webhook endpoint version and its release check. [staging.md](staging.md) covers the staging reseed, the staging database access, and the staging pinger. [email-and-bot-protection.md](email-and-bot-protection.md) covers SES, the dead-letter queue, Turnstile, and the DNS check.
 
 ## Layout and providers
 
@@ -49,7 +48,7 @@ The parameter `/orbit/<environment>/api/StagingEval__AccountIds` holds the evalu
 
 ## Windows push credentials
 
-Both API environment groups use the multitenant Orbit Windows Push application. `Wns__TenantId` is `d0a72506-23da-4004-afff-9c077a5b72a5` and `Wns__ClientId` is `d8d3802e-fed9-4d7e-a7b9-87fdfcf2d0db`. These identifiers are public. Staging inherits them. Each environment reads its secret from the SecureString `/orbit/<environment>/api/Wns__ClientSecret`. Terraform does not create it.
+Both API environment groups use the multitenant Orbit Windows Push application. `infra/configuration.tf` holds `Wns__TenantId` and `Wns__ClientId`. These identifiers are public. Each environment reads its secret from the SecureString `/orbit/<environment>/api/Wns__ClientSecret`. Terraform does not create it.
 
 ## Free-service Terraform updates
 
@@ -59,9 +58,9 @@ Render provider v1.9.1 always sends `MaintenanceMode` in the web service update 
 
 `render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
 
-A repository transfer changes `<GHCR_OWNER>`. Before each deploy, both API release jobs read `imagePath` of the service. When it names `orbit-api` of another owner, the job sets the pushed image with [`PATCH /v1/services/{serviceId}`](https://api-docs.render.com/reference/update-service). GHCR [creates a new package as private](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), so make the new package public before the release. GitHub has no REST endpoint for the visibility, so change it in the package settings. Before each Render request, `render_require_public_image` of `.github/scripts/render-release.sh` pulls the image anonymously and stops the job with the package name when the pull fails.
+Before each deploy, both API release jobs read `imagePath` of the service. When it names `orbit-api` of another owner, the job sets the pushed image with [`PATCH /v1/services/{serviceId}`](https://api-docs.render.com/reference/update-service). GHCR [creates a new package as private](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), and GitHub has no REST endpoint for the visibility, so make a new package public in the package settings. Before each Render request, `render_require_public_image` of `.github/scripts/render-release.sh` pulls the image anonymously and stops the job with the package name when the pull fails.
 
-The staging job of **Actions > Release API** builds and pushes the image. Then it requests `imageUrl=ghcr.io/<GHCR_OWNER>/orbit-api@sha256:...` and requires HTTP 201 with that image reference. It polls the returned deploy until the deploy is `live`. The job uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
+The staging job of **Actions > Release API** uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
 
 ## Production API image source
 
@@ -71,7 +70,7 @@ Each image build restores the packages again and uses no GitHub Actions layer ca
 
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
-Production keeps the main-only selection and the healthy staging admission. The production job also reads the recorded image under the current repository owner, because a repository transfer can leave an older image with the former owner.
+Production keeps the main-only selection and the healthy staging admission.
 
 The override `force_unstaged` bypasses the staging admission. It promotes a successful staging digest record when the registry gives that image. Without such a record or image, it builds the commit again. A normal release then stops, so release that commit to staging again.
 
@@ -103,7 +102,7 @@ Generate each staging secret for staging alone. The staging Stripe secrets hold 
 
 ## Plan and apply
 
-Set `RENDER_API_KEY` and `CLOUDFLARE_API_TOKEN` in the shell, and provide the AWS credentials through the default chain. Make a local `infra/local.tfvars` with the image digests and the approved domain and database network settings. `example.tfvars` shows its shape. Copy the production Postgres IP allow list from the Render Networking screen into `production_postgres_ip_allow_list`. Terraform uses it only when it creates the production database. The default `[]` fails the precondition of the database.
+Set `RENDER_API_KEY` and `CLOUDFLARE_API_TOKEN` in the shell, and provide the AWS credentials through the default chain. Make a local `local.tfvars` with the image digests and the approved domain and database network settings. `example.tfvars` shows its shape. Copy the production Postgres IP allow list from the Render Networking screen into `production_postgres_ip_allow_list`. The default `[]` fails the precondition of the production database.
 
 Check both database resources in each plan. Neither may be replaced. Terraform ignores later changes to `database_name` and `database_user`. It also ignores later changes to `ip_allow_list` of production, so an apply never writes an old operator address back.
 
@@ -134,7 +133,7 @@ Set `RENDER_API_KEY`. Set `POSTGRES_ID` to the `dpg-` id of `orbit-production` f
 bash .github/scripts/postgres-access.sh operator-mac && render psql "$POSTGRES_ID" -c 'SELECT 1;' -o text
 ```
 
-Replace the query after `-c`. Add `-- <psql flags>` to pass flags to `psql`. The script needs `curl`, `jq`, and `python3`. The Render CLI needs `psql` from `libpq` on `PATH`. Run the command again after each address change. Do not run it while a staging workflow runs, because a Render allow list update replaces the whole list.
+The script needs `curl`, `jq`, and `python3`. The Render CLI needs `psql` from `libpq` on `PATH`. Run the command again after each address change. Do not run it while a staging workflow runs, because a Render allow list update replaces the whole list.
 
 ## Production web routing
 
@@ -153,25 +152,11 @@ gh workflow run guards.yml --ref main --repo orbit-habits/orbit-api
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.
 
-The staging smoke signs in with a dedicated account, reads `/api/config` and the habit count, creates a throwaway task, and deletes it. The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
+The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
 
 Set the GitHub secrets `SMOKE_TEST_EMAIL`, `SMOKE_TEST_CODE`, and `SMOKE_BOT_BYPASS` in the environments `staging` and `production`. The staging account and its six-digit code also live in `/orbit/staging/api/TEST_ACCOUNTS`. After a staging reseed, provision the staging account again if it is absent.
 
 For a release with a migration, set the variable `RENDER_PRODUCTION_POSTGRES_ID` in the GitHub environment `production`. Admission compares the migrations of the latest successful trusted production deployment with the selected SHA. When a migration changed, it creates a fresh Render export and waits for a new export ID with a download URL. No database ID, an unavailable export, or no deployment baseline blocks the release.
-
-## Stripe webhook endpoint version
-
-The webhook handler refuses each event whose API version is outside the major release of the pinned `Stripe.net` (`StripeConfiguration.ApiVersion`). Stripe fixes the version of an endpoint when you create it, so the endpoint does not follow a package update. `/health/stripe` lists the versions of the enabled endpoints for `/api/subscriptions/webhook` and the library version.
-
-Release API reads `/health/stripe` three times. Before the production deploy, it compares the library version of staging at the selected SHA with the production endpoint versions. `force_unstaged` skips this check. After each deploy, it checks the environment against its own endpoints. The staging deployment record waits for the staging check.
-
-Before you release a `Stripe.net` update that changes the major release, change the endpoint version in each environment. Production uses Stripe live mode and the service `orbit-api`. Staging uses Stripe test mode and the service `orbit-api-staging`. Do these steps in order:
-
-1. In the Stripe Dashboard, in the mode of the environment, open **Developers > Webhooks**. Add an endpoint at the new version with the same URL. It must deliver `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.deleted`, and `customer.subscription.updated`. Keep the old endpoint enabled.
-2. Write the signing secret of the new endpoint to the SecureString `/orbit/<environment>/api/Stripe__WebhookSecret`.
-3. Apply a reviewed plan targeted only to `render_env_group.production_api` or `render_env_group.staging_api`. Its only change must be the masked `Stripe__WebhookSecret`. Confirm in Render that no service override exists.
-4. Run **Actions > Release API** from `main` for the environment, directly after step 3. The API reads the secret only at process start, so until then the signature check can refuse events.
-5. Confirm that the check after the deploy passes and that the next event of the new endpoint gets a 2xx in **Developers > Webhooks**. Then disable the old endpoint.
 
 ## Store-review sign-in
 
@@ -179,7 +164,7 @@ Google Play and App Store review sign in to production with a dedicated account 
 
 When the address matches and the code is exactly six ASCII digits, send-code seeds that code and queues no email. For the same pair, SES skips each message to the address, so nothing bounces. A value that is absent or malformed seeds nothing, and the address receives a normal emailed code. The reviewer passes the invisible Turnstile check in the app without any action.
 
-Generate the code once with `LC_ALL=C tr -dc '0-9' < /dev/urandom | head -c 6`. After you change a parameter, apply a plan targeted to `render_env_group.production_api`. Then update the login details in the store consoles.
+After you change a parameter, apply a plan targeted to `render_env_group.production_api`. Then update the login details in the store consoles.
 
 ## Migration lock budget
 
@@ -202,7 +187,7 @@ The production infrastructure plan workflow runs daily and on manual dispatch fr
 
 The job fails on a guarded change or drift, including a drift of the widget `mode`, on a different sender, and on a shutdown delay other than 300 seconds. A configuration change needs a reviewed targeted apply first. Each release deploys a digest outside Terraform, so it causes refresh drift on `runtime_source.image.digest` and `runtime_source.image.tag`. The production checker accepts a web service drift only on those two attributes.
 
-Apply `aws_iam_role.production_plan` and `aws_iam_role_policy.production_plan` with targets before the workflow can assume the role. The role does not grant `s3:ListTagsForResource`, so CloudTrail records an expected `AccessDenied` for each bucket. The provider then uses `s3:GetBucketTagging`.
+Apply `aws_iam_role.production_plan` and `aws_iam_role_policy.production_plan` with targets before the workflow can assume the role.
 
 The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFLARE_READ_ONLY_API_TOKEN` (Account Turnstile Read, Account Workers Scripts Read, Zone DNS Read and Zone Workers Routes Read), and `PRODUCTION_PLAN_TFVARS`. The last one is a JSON object with the reviewed Terraform inputs, with the four digest variables and the non-empty `production_postgres_ip_allow_list`. A pull request runs mock-provider Terraform tests and never receives these credentials.
 
