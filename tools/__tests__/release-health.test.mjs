@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
-const healthy = { status: "Healthy", commit: "49c0442128380129c5bfe7749c7baf62c4e5bcf9" }
-const stale = { ...healthy, commit: "377eca519ab8d5e5f5eb41b05b448f42db88d589" }
+const healthy = { status: "Healthy", commit: "66bb9f0bc5734ac05592091be7b803c98a949d8a" }
+const stale = { ...healthy, commit: "15067e9e230fe7dd7d595cfe0cbac3f2396dbe57" }
 const step = "Verify API health and live commit"
 
 function healthScript(name) {
