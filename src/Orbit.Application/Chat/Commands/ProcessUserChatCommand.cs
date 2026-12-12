@@ -281,7 +281,7 @@ public partial class ProcessUserChatCommandHandler(
                 data.FeatureFlagService, execution.PendingOperationStore, execution.UserDateService, logger, execution.PendingOperationPreviewer, execution.BlockAnswerTimeout,
                 prepared =>
                 {
-                    recording.UserContent = prepared.Message;
+                    recording.UserContent = prepared.DisplayMessage ?? prepared.Message;
                     recording.ChoiceSelection = prepared.ChoiceSelection;
                     recording.HabitDraft = prepared.HabitDraft;
                     recording.Enabled = !prepared.IsReplay;

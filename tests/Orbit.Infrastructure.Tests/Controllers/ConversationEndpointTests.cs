@@ -62,7 +62,7 @@ public class ConversationEndpointTests
         flags.GetEnabledKeysForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<GetLatestConversationQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
-            new GetLatestConversationQueryHandler(fixture.Store, flags, SameTitleDetailWriters.NoHabits()).Handle(call.Arg<GetLatestConversationQuery>(), default));
+            new GetLatestConversationQueryHandler(fixture.Store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>()).Handle(call.Arg<GetLatestConversationQuery>(), default));
         mediator.Send(Arg.Any<GetConversationImageQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
             new GetConversationImageQueryHandler(fixture.Store, flags).Handle(call.Arg<GetConversationImageQuery>(), default));
         var controller = Controller(mediator, fixture.User.Id);
@@ -116,7 +116,7 @@ public class ConversationEndpointTests
         flags.GetEnabledKeysForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<GetLatestConversationQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
-            new GetLatestConversationQueryHandler(fixture.Store, flags, SameTitleDetailWriters.Over(fixture.Db))
+            new GetLatestConversationQueryHandler(fixture.Store, flags, SameTitleDetailWriters.Over(fixture.Db), new Orbit.Infrastructure.Persistence.GenericRepository<User>(fixture.Db))
                 .Handle(call.Arg<GetLatestConversationQuery>(), default));
 
         var result = await Controller(mediator, fixture.User.Id).GetLatestConversation(default, clientContext: clientContext);
