@@ -30,6 +30,9 @@ internal static class SentryEventScrubber
         if (IsTransientDatabaseFailureOfHangfireServer(sentryEvent))
             return null;
 
+        if (sentryEvent.Exception is { } exception && AiProviderErrors.IsTransientProviderFailure(exception))
+            return null;
+
         ScrubUser(sentryEvent);
         ScrubRequest(sentryEvent);
         ScrubResponse(sentryEvent);
