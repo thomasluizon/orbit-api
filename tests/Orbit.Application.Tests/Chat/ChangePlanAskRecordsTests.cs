@@ -1,9 +1,11 @@
 using System.Text.Json;
 using FluentAssertions;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.References;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
+using Orbit.Infrastructure.Services;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -156,6 +158,38 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Held.Select(request => request.OperationId).Should().Equal(answered ? ["bulk_delete_habits"] : []);
+    }
+
+    [Theory]
+    [InlineData("choice")]
+    [InlineData("question")]
+    public async Task ChangePlanAskRecords_ATypedAnswerToARecordedAskTurnNeedsNoQuestionAgain(string form)
+    {
+        var ask = await RunAboutAskAsync(3, "en", form == "choice" ? ["choice", "question"] : ["question"], (children, _) => children);
+        var response = ask.Result.Value;
+        response.AiMessage.Should().BeEmpty("an ask turn keeps its question in the block part only");
+        var context = ConversationTurnRecorder.BuildModelContext(response.AiMessage,
+            JsonSerializer.Serialize(response, ChatStreamEvent.SerializerOptions), "[]", "[]");
+        List<ChatHistoryMessage> history = [new("user", "Rename my Water - 710ml habit to Water - 1L"), new("assistant", context) { ServerOwned = true }];
+        var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1])],
+            changePlan: true, history: history);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_ARecordedContextOverItsLimitStillShowsTheQuestion()
+    {
+        var results = JsonSerializer.Serialize(Enumerable.Range(0, 200).Select(index => new { title = $"Habit {index}?", note = new string('x', 80) }));
+        var context = ConversationTurnRecorder.BuildModelContext("Which Water - 710ml do you mean?", null, results, "[]");
+        context.Should().StartWith("""{"truncated":true""");
+        List<ChatHistoryMessage> history = [new("user", "Delete a Water habit."), new("assistant", context) { ServerOwned = true }];
+        var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1])],
+            changePlan: true, history: history);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
     }
 
     [Fact]

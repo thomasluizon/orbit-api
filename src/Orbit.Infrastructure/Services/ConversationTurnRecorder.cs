@@ -173,7 +173,7 @@ public sealed partial class ConversationTurnRecorder(
         return Result.Success(new StoredConversationHistory(rows.Count > 0, messages));
     }
 
-    private static string BuildModelContext(string? content, string? response, string results, string previews)
+    internal static string BuildModelContext(string? content, string? response, string results, string previews)
     {
         var context = JsonSerializer.Serialize(new
         {
