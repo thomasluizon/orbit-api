@@ -202,30 +202,6 @@ public sealed class ChangeListCompilerTests
         _store.DidNotReceiveWithAnyArgs().Withdraw(default, default, default!, default);
     }
 
-    /// <summary>
-    /// A change call with no readable change is an error of the list. The changes that can run still run in one
-    /// dispatch, the list holds nothing, and the error of the call comes first.
-    /// </summary>
-    [Fact]
-    public async Task AnUnreadableChangeCallFailsTheListAndWithdrawsTheChangesThatRan()
-    {
-        var dispatches = 0;
-        var prepared = new List<PendingAgentOperation>();
-        var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, [Change("a", "bulk_delete_habits")],
-            new HashSet<Guid>(), (calls, token) =>
-            {
-                dispatches++;
-                return FailsTheLogChange(prepared)(calls, token);
-            }, _store, default, unreadable: [ChangeListCompiler.EmptyList("list")]);
-
-        dispatches.Should().Be(1);
-        outcome.Errors.Should().Equal(ChangeListCompiler.EmptyList("list"));
-        outcome.Previews.Should().BeEmpty();
-        var preview = prepared.Should().ContainSingle().Subject;
-        _store.Received(1).Withdraw(UserId, preview.Id,
-            AgentOperationFingerprint.Compute(preview.CapabilityId, _stored[preview.Id].Arguments.GetRawText()), null);
-    }
-
     [Fact]
     public async Task AFailedChangeBesideThreeCorrectChangesHoldsNothingAndNamesOnlyThatChange()
     {
@@ -291,7 +267,7 @@ public sealed class ChangeListCompilerTests
     public void Read_AChangeCallDropsThePlanTitle()
     {
         var kind = new AiToolCall("bulk_delete_habits", "call", JsonSerializer.SerializeToElement(new { habit_ids = new[] { "x" }, plan_title = "Tidy" }));
-        var change = ChangeDeclarations.Read(kind, ChangeDeclarationShape.Kinds).Should().ContainSingle().Subject;
+        var change = ChangeDeclarations.Read(kind).Should().ContainSingle().Subject;
         change.Id.Should().Be("call");
         change.Arguments.TryGetProperty(ChangeDeclarations.PlanTitleArgument, out _).Should().BeFalse();
     }

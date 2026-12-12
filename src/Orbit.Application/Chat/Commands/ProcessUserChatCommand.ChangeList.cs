@@ -37,13 +37,10 @@ public partial class ProcessUserChatCommandHandler
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
         Func<AiStreamEvent, Task>? streamSink, CancellationToken ct)
     {
-        var shape = ai.ChangeShape;
         var calls = response.ToolCalls!;
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
-        var lists = changeCalls.Select(call => (Call: call, Changes: ChangeDeclarations.Read(call, shape))).ToArray();
-        var changes = lists.SelectMany(list => list.Changes).ToArray();
-        var emptyLists = lists.Where(list => list.Changes.Count == 0).Select(list => list.Call).ToArray();
+        var changes = changeCalls.SelectMany(ChangeDeclarations.Read).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
         var askRecords = ask is null ? new HashSet<Guid>()
             : WithHierarchy(ChangeListCompiler.RecordIds(AskTool.ExecutionArguments(ask.Args)).ToHashSet(), results.AllHabits);
@@ -63,8 +60,8 @@ public partial class ProcessUserChatCommandHandler
                     outcomes[id] = outcome;
                 return [.. writes.Select(call => ChangeResultOf(call, outcomes[call.Id], results))];
             },
-            execution.PendingOperationStore, ct, [.. emptyLists.Select(call => ChangeListCompiler.EmptyList(call.Id))],
-            prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
+            execution.PendingOperationStore, ct,
+            withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
@@ -86,13 +83,11 @@ public partial class ProcessUserChatCommandHandler
         foreach (var waiting in compiled.Waiting)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
                 new { error = waiting.Code, errors = new[] { waiting } });
-        var unprepared = changes.Where(change => !outcomes.ContainsKey(change.Id))
-            .Concat(emptyLists.Select(call => new ProposedChange(call.Id, call.Name, call.Args))).ToArray();
-        foreach (var change in unprepared)
+        foreach (var change in changes.Where(change => !outcomes.ContainsKey(change.Id)).ToArray())
             outcomes[change.Id] = TypedChangeOutcome(change, ChangeListCompiler.NotPrepared,
                 new { error = ChangeListCompiler.NotPrepared, errors });
 
-        var traced = ordered.Where(call => writes.All(write => write.Id != call.Id)).Concat(emptyLists)
+        var traced = ordered.Where(call => writes.All(write => write.Id != call.Id))
             .Concat(changes.Select(change => new AiToolCall(change.Kind, change.Id, change.Arguments))).ToArray();
         RecordToolRound(response with { ToolCalls = traced }, ordered, outcomes, results, isCorrection: false);
         RecordReadOfferIntents(response, request, results);
@@ -104,7 +99,7 @@ public partial class ProcessUserChatCommandHandler
             return new ToolRoundResult(new AiResponse { TextMessage = noChanges });
         if (await EndsWithAskAsync(response, ordered, outcomes, request, context, results, ct))
             return new ToolRoundResult(response with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
-        var toolResults = ChangeListToolResults(calls, shape, changes, outcomes, errors);
+        var toolResults = ChangeListToolResults(calls, changes, outcomes, errors);
         if (errors.Count == 0 && (CanCompleteChangeList(response, changeCalls, changes, compiled)
             || changeCalls.Length == 0 && CanCompleteToolRound(response, request, context, results, iteration, ordered, outcomes, toolResults)))
         {
@@ -123,12 +118,11 @@ public partial class ProcessUserChatCommandHandler
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
 
-    private string ChangeListInstruction() => ChangeDeclarations.Instruction(ai.ChangeShape);
+    private string ChangeListInstruction() => ChangeDeclarations.Instruction();
 
     /// <summary>
     /// The declarations of the <c>ai_change_plan</c> path: each read tool, <c>ask</c> and <c>revise_pending_changes</c> as
-    /// before on this path, and the change kinds in the shape of the setting. <c>present_plan</c> is not declared. The
-    /// wrapper holds the completion and offer controls once, at its top level.
+    /// before on this path, and one tool for each change kind. <c>present_plan</c> is not declared.
     /// </summary>
     private List<object> ChangeListDeclarations(IReadOnlyList<Orbit.Application.Chat.Tools.IAiTool> tools,
         AgentClientContext? client, ChatContext context, bool composition)
@@ -140,27 +134,20 @@ public partial class ProcessUserChatCommandHandler
             parameters = context.Policy.ToolSchema(tool, client, composition)
         }).ToList();
         var kinds = tools.Where(ChangeKinds.IsKind).OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
-        var offers = ProactiveProposal.Enabled(client);
-        if (ai.ChangeShape == ChangeDeclarationShape.Kinds)
-            declarations.AddRange(kinds.Select(tool => (object)new
-            {
-                name = tool.Name,
-                description = context.Policy.ToolDescription(tool),
-                parameters = DecorateChatToolSchema(tool, ChangeDeclarations.WithPlanTitle(tool.GetParameterSchema()), client, composition)
-            }));
-        else if (kinds.Length > 0)
-            declarations.Add(ChangeDeclarations.Wrapper(kinds.Select(tool => (tool.Name, context.Policy.ToolDescription(tool),
-                    offers && ProactiveProposal.Supports(tool.Name) ? ProactiveProposal.Schema(tool.GetParameterSchema()) : tool.GetParameterSchema())),
-                schema => TerminalWriteDirective.WithCompletionArgument(offers ? ProactiveOfferDismissal.Schema(schema) : schema)));
+        declarations.AddRange(kinds.Select(tool => (object)new
+        {
+            name = tool.Name,
+            description = context.Policy.ToolDescription(tool),
+            parameters = DecorateChatToolSchema(tool, ChangeDeclarations.WithPlanTitle(tool.GetParameterSchema()), client, composition)
+        }));
         return declarations;
     }
 
     /// <summary>
-    /// A call of the change list: the <c>propose_changes</c> call of the wrapper shape, and each call of a write tool or
-    /// of an unknown tool. A write tool that is no change kind gets <c>unknown_kind</c> from the compiler.
+    /// A call of the change list: each call of a change kind, of a write tool or of an unknown tool. A write tool that is no change kind gets <c>unknown_kind</c> from the compiler.
     /// </summary>
     private bool IsChangeListCall(AiToolCall call) => call.Name != "ask"
-        && (ChangeDeclarations.IsChangeCall(call, ai.ChangeShape, ai.ToolRegistry)
+        && (ChangeDeclarations.IsChangeCall(call, ai.ToolRegistry)
             || ai.ToolRegistry.GetTool(call.Name) is not { IsReadOnly: true });
 
     /// <summary>The preview or the typed error of one change, from the outcome of its write tool call.</summary>
@@ -216,20 +203,14 @@ public partial class ProcessUserChatCommandHandler
         && compiled.Previews.Count > 0 && TerminalWriteDirective.IsComplete(response);
 
     /// <summary>
-    /// The results that the model gets for one response, one for each call. A wrapper call gets the result of its whole
-    /// list; each other call gets its own.
+    /// The results that the model gets for one response: the result of each call.
     /// </summary>
-    private static List<AiToolCallResult> ChangeListToolResults(IReadOnlyList<AiToolCall> calls, ChangeDeclarationShape shape,
+    private static List<AiToolCallResult> ChangeListToolResults(IReadOnlyList<AiToolCall> calls,
         IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<ChangeError> errors)
     {
         var results = new List<AiToolCallResult>(calls.Count);
         foreach (var call in calls)
         {
-            if (shape == ChangeDeclarationShape.Wrapper && call.Name == ChangeDeclarations.WrapperName)
-            {
-                results.Add(WrapperResult(call, ChangeDeclarations.Read(call, shape), outcomes, errors));
-                continue;
-            }
             results.Add(outcomes.TryGetValue(call.Id, out var outcome)
                 ? outcome.ToolResult with { Name = call.Name, Id = call.Id }
                 : new AiToolCallResult(call.Name, call.Id, false, null, null, ChangeListCompiler.NotPrepared,
@@ -237,28 +218,6 @@ public partial class ProcessUserChatCommandHandler
         }
         return results;
     }
-
-    private static AiToolCallResult WrapperResult(AiToolCall call, IReadOnlyList<ProposedChange> own,
-        IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<ChangeError> errors)
-    {
-        if (errors.Count > 0)
-            return new AiToolCallResult(call.Name, call.Id, false, null, null, ChangeListCompiler.NotPrepared,
-                new { error = ChangeListCompiler.NotPrepared, errors });
-        var waiting = own.Where(change => outcomes.TryGetValue(change.Id, out var outcome)
-            && outcome.FailureKey == ChangeListCompiler.WaitsForAnswer).ToArray();
-        return new AiToolCallResult(call.Name, call.Id, true, null, null, null, new
-        {
-            status = "awaiting_confirmation",
-            changes = own.Where(change => outcomes.ContainsKey(change.Id) && !waiting.Contains(change))
-                .Select(change => new { change = change.Id, result = outcomes[change.Id].ToolResult.Payload }).ToArray(),
-            waiting = waiting.SelectMany(change => WaitingErrors(outcomes[change.Id])).ToArray()
-        });
-    }
-
-    private static IEnumerable<ChangeError> WaitingErrors(ToolCallOutcome outcome) =>
-        outcome.ToolResult.Payload is { } payload
-        && JsonSerializer.SerializeToElement(payload).TryGetProperty("errors", out var list)
-            ? list.Deserialize<ChangeError[]>() ?? [] : [];
 
     /// <summary>
     /// The plan block of a change list with two or more previews. The model gives the title; the server builds each step

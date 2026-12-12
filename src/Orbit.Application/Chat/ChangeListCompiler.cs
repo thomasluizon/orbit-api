@@ -125,18 +125,17 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
 
     /// <summary>
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
-    /// write call of each change that can run. <paramref name="unreadable"/> holds the error of each change call with no
-    /// readable change. A list with an error holds nothing: <paramref name="withdraw"/> takes back what the list
-    /// prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
+    /// write call of each change that can run. A list with an error holds nothing: <paramref name="withdraw"/> takes back what
+    /// the list prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
-        IPendingAgentOperationStore store, CancellationToken ct, IReadOnlyList<ChangeError>? unreadable = null,
+        IPendingAgentOperationStore store, CancellationToken ct,
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null)
     {
         var check = Check(changes, askRecords);
         var results = await dispatch(check.Runnable, ct);
-        var errors = (unreadable ?? []).Concat(check.Errors).Concat(await SettleAsync(userId, results, store, ct)).ToArray();
+        var errors = check.Errors.Concat(await SettleAsync(userId, results, store, ct)).ToArray();
         if (errors.Length == 0)
             return new(results, [], check.Waiting);
         var prepared = ChangeListOutcome.Prepared(results);
@@ -147,13 +146,6 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
                 Withdraw(userId, preview.Id, store);
         return new(results, errors, check.Waiting);
     }
-
-    /// <summary>
-    /// The typed error of a change call that holds no readable change. <paramref name="callId"/> is the id of the call,
-    /// because the list has no change to name.
-    /// </summary>
-    public static ChangeError EmptyList(string callId) => new(callId, ChangeDeclarations.ChangesArgument, InvalidArguments,
-        $"The change list holds no change. Send one item in {ChangeDeclarations.ChangesArgument} for each change.");
 
     /// <summary>Withdraws a preview that a failed change list prepared.</summary>
     private static void Withdraw(Guid userId, Guid pendingOperationId, IPendingAgentOperationStore store)
