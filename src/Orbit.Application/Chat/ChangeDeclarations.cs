@@ -15,7 +15,7 @@ public static class ChangeDeclarations
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
     private const string SharedInstruction = "The server prepares every change of one response as one unit and saves nothing before the person's approval. "
-        + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again once. "
+        + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again once, also the changes that had no error. "
         + "A change that names a record of an ask in the same response waits for the answer and returns waits_for_answer; send it again after the answer. "
         + "One response holds at most 3 previews: all changes that can share one preview count as one. "
         + "Each change kind covers one record or many: use one change with habit_ids or a filter for the same action on several habits. A skip uses bulk_skip_habits, never a log. "
@@ -25,7 +25,9 @@ public static class ChangeDeclarations
 
     /// <summary>The prompt instruction of the change kinds, in place of <c>present_plan</c> and the write directive of the old path.</summary>
     public static string Instruction() => "Send every account change of the request in one response: one call of its kind for each change. "
-        + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request, and false when a read or a dependent change is still needed. "
+        + "A request with two kinds of change, such as to delete some records and rename the others, needs the call of each kind in that same response. Never send one kind and leave the other for after the approval. "
+        + "Put each record in one change only: a record that you delete is in no update. Name the records that stay by their IDs, never by a filter that also matches a deleted record. "
+        + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request with every kind of change that it needs, and false when a read or a dependent change is still needed. "
         + SharedInstruction;
 
     /// <summary>The <c>plan_title</c> argument that each declaration of a change adds.</summary>
