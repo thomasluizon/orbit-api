@@ -17,6 +17,8 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
     private readonly ApnsSettings _settings;
     private readonly ILogger<ApnsPushSender> _logger;
     private readonly TimeProvider _time;
+    private const string ProductionHost = "api.push.apple.com";
+    private const string SandboxHost = "api.sandbox.push.apple.com";
     private readonly SemaphoreSlim _concurrency = new(8);
     private readonly object _tokenLock = new();
     private string? _providerToken;
@@ -42,31 +44,11 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
         await _concurrency.WaitAsync(cancellationToken);
         try
         {
-            var host = _settings.UseSandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/3/device/{Uri.EscapeDataString(deviceToken)}")
-            {
-                Version = HttpVersion.Version20,
-                VersionPolicy = HttpVersionPolicy.RequestVersionExact,
-                Content = JsonContent.Create(CreatePayload(title, body, url, data))
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("bearer", GetProviderToken());
-            request.Headers.Add("apns-topic", deliveryTopic);
-            request.Headers.Add("apns-push-type", "alert");
-            if (data is not null && data.TryGetValue("tag", out var tag))
-                request.Headers.Add("apns-collapse-id", tag);
-            using var response = await _http.SendAsync(request, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.OK)
-                return ApnsDeliveryOutcome.Delivered;
-            if (response.StatusCode == HttpStatusCode.Gone)
-                return ApnsDeliveryOutcome.Stale;
-            if (response.StatusCode == HttpStatusCode.BadRequest)
-            {
-                using var payload = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
-                if (payload.RootElement.TryGetProperty("reason", out var reason) && reason.GetString() == "BadDeviceToken")
-                    return ApnsDeliveryOutcome.Stale;
-            }
-            _logger.LogWarning("APNs delivery failed with status {StatusCode}", (int)response.StatusCode);
-            return ApnsDeliveryOutcome.Retained;
+            var providerToken = GetProviderToken();
+            var first = await SendToHostAsync(_settings.UseSandbox ? SandboxHost : ProductionHost, deviceToken, title, body, url, data, deliveryTopic, providerToken, cancellationToken);
+            if (first != HostResult.BadDeviceToken || _settings.UseSandbox || !_settings.SandboxFallback)
+                return ToOutcome(first);
+            return ToOutcome(await SendToHostAsync(SandboxHost, deviceToken, title, body, url, data, deliveryTopic, providerToken, cancellationToken));
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or CryptographicException or ArgumentException)
         {
@@ -77,6 +59,43 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
         {
             _concurrency.Release();
         }
+    }
+
+    private enum HostResult { Delivered, Gone, BadDeviceToken, Failed }
+
+    private static ApnsDeliveryOutcome ToOutcome(HostResult result) => result switch
+    {
+        HostResult.Delivered => ApnsDeliveryOutcome.Delivered,
+        HostResult.Gone or HostResult.BadDeviceToken => ApnsDeliveryOutcome.Stale,
+        _ => ApnsDeliveryOutcome.Retained
+    };
+
+    private async Task<HostResult> SendToHostAsync(string host, string deviceToken, string title, string body, string? url, IReadOnlyDictionary<string, string>? data, string deliveryTopic, string providerToken, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/3/device/{Uri.EscapeDataString(deviceToken)}")
+        {
+            Version = HttpVersion.Version20,
+            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            Content = JsonContent.Create(CreatePayload(title, body, url, data))
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("bearer", providerToken);
+        request.Headers.Add("apns-topic", deliveryTopic);
+        request.Headers.Add("apns-push-type", "alert");
+        if (data is not null && data.TryGetValue("tag", out var tag))
+            request.Headers.Add("apns-collapse-id", tag);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.OK)
+            return HostResult.Delivered;
+        if (response.StatusCode == HttpStatusCode.Gone)
+            return HostResult.Gone;
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            using var payload = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+            if (payload.RootElement.TryGetProperty("reason", out var reason) && reason.GetString() == "BadDeviceToken")
+                return HostResult.BadDeviceToken;
+        }
+        _logger.LogWarning("APNs delivery to {Host} failed with status {StatusCode}", host, (int)response.StatusCode);
+        return HostResult.Failed;
     }
 
     internal static object CreatePayload(string title, string body, string? url, IReadOnlyDictionary<string, string>? data)

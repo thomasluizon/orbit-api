@@ -43,6 +43,7 @@ const production = {
   Apns__TeamId: "BD7JH468F7",
   Apns__Topic: "org.useorbit.app",
   Apns__UseSandbox: "false",
+  Apns__SandboxFallback: "false",
 }
 
 const stagingOverrides = {
@@ -57,6 +58,7 @@ const stagingOverrides = {
   AppleSignIn__McpRedirectUri: "https://api-staging.useorbit.org/oauth/apple/callback",
   AppleSignIn__WebOrigin: "https://app-staging.useorbit.org",
   Apns__Topic: "org.useorbit.app.staging",
+  Apns__SandboxFallback: "true",
 }
 
 test("both API groups read the Apple signing keys from SSM", () => {
