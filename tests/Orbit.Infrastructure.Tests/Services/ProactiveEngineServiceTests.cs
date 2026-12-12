@@ -164,6 +164,111 @@ public sealed class ProactiveEngineServiceTests
         facts.BadHabitSlips.Should().Be(1);
     }
 
+    [Fact]
+    public async Task WeeklyReview_NamesTheStrongestAndTheMostSlippedHabitGroupWithTheWeekBefore()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        Habit Add(string title, Guid? parent = null)
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, title, FrequencyUnit.Day, 1,
+                Today.AddDays(-30), ParentHabitId: parent, CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+            h.Db.Habits.Add(habit);
+            return habit;
+        }
+        var water = Add("Water");
+        var glassA = Add("Glass A", water.Id);
+        var glassB = Add("Glass B", water.Id);
+        var read = Add("Read");
+        foreach (var day in Enumerable.Range(1, 14))
+        {
+            var date = Today.AddDays(-day);
+            if (day > 7 || day <= 4) glassA.Log(date, advanceDueDate: false);
+            if (day > 7 || day <= 3) glassB.Log(date, advanceDueDate: false);
+            if (day <= 9) read.Log(date, advanceDueDate: false);
+        }
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.HabitTitles.Should().Equal("Read", "Water");
+        facts.WeekHabits.Should().Equal(new HabitWeek(7, 7, 2), new HabitWeek(3, 7, 7));
+        facts.TotalScheduled.Should().Be(21);
+        facts.TotalCompletions.Should().Be(4 + 3 + 7);
+        facts.PreviousCompletions.Should().Be(7 + 7 + 2);
+        var morning = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.MorningPlan);
+        morning.FactsJson.Should().NotContain("PreviousCompletions").And.NotContain("WeekHabits");
+    }
+
+    [Fact]
+    public async Task WeeklyReview_CountsAFlexibleHabitByItsTargetAndEachHabitDayOnce()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gym = Flexible(h, "Gym", FrequencyUnit.Week, 3);
+        var pills = Flexible(h, "Pills", FrequencyUnit.Day, 3);
+        foreach (var day in new[] { 1, 3, 5 }) gym.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var day in Enumerable.Range(1, 7))
+            for (var time = 0; time < 3; time++) pills.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(3 + 7);
+        facts.TotalCompletions.Should().Be(3 + 7);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_GivesAMonthlyOrYearlyTargetNoWeeklyExpectation()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var yearly = Flexible(h, "Dentist", FrequencyUnit.Year, 12);
+        var monthly = Flexible(h, "Budget", FrequencyUnit.Month, 1);
+        var daily = Flexible(h, "Read", FrequencyUnit.Day, 1);
+        foreach (var habit in new[] { yearly, monthly })
+            habit.Log(new DateOnly(2030, 10, 4), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        daily.Log(Today.AddDays(-1), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(7);
+        facts.TotalCompletions.Should().Be(1);
+        facts.PreviousCompletions.Should().Be(0);
+        facts.HabitTitles.Should().Equal("Read");
+        facts.WeekHabits.Should().Equal(new HabitWeek(1, 7, 0));
+    }
+
+    [Fact]
+    public async Task WeeklyReview_CountsButNeverNamesADeletedHabitOrAFinishedTask()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gone = Flexible(h, "Gone", FrequencyUnit.Day, 1);
+        var task = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, h.User.Id, "Renew passport", null, null,
+            Today.AddDays(-2), CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        h.Db.Habits.Add(task);
+        foreach (var day in Enumerable.Range(1, 14)) gone.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        task.Log(Today.AddDays(-2)).IsSuccess.Should().BeTrue();
+        gone.SoftDelete(Today.AddDays(-3).ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc));
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalScheduled.Should().Be(5 + 1);
+        facts.HabitTitles.Should().BeEmpty();
+        facts.WeekHabits.Should().BeEmpty();
+    }
+
+    private static Habit Flexible(Harness h, string title, FrequencyUnit unit, int quantity)
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, h.User.Id, title, unit, quantity,
+            Today.AddDays(-30), CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        h.Db.Habits.Add(habit);
+        return habit;
+    }
+
     [Theory]
     [InlineData("future")]
     [InlineData("deleted")]
