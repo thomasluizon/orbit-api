@@ -29,6 +29,11 @@ public sealed record ChangeError(
 public sealed record ChangeResult(string ChangeId, PendingAgentOperation? Preview, ChangeError? Error);
 
 /// <summary>
+/// A preview that an earlier change list of the same turn holds, with the change kind of the write that prepared it.
+/// </summary>
+public sealed record HeldPreview(string Kind, PendingAgentOperation Preview);
+
+/// <summary>
 /// The changes of a list that can run, the changes that wait for the answer of an <c>ask</c> in the same response, and
 /// the errors that the list holds before any write runs.
 /// </summary>
@@ -54,8 +59,8 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 /// <summary>
 /// Compiles the typed change list of one model response as one unit, through the write tools and the executor that exist.
 /// All atomic changes form one change-set preview, each other change gets its own preview, and one response holds
-/// <see cref="MaxPreviews"/> previews at most. If one change fails, the list holds nothing and returns every error in
-/// one typed list.
+/// <see cref="MaxPreviews"/> previews at most. A record that a change deletes takes no other change, and two edits do not set one field of a record.
+/// If one change fails, the list holds nothing and returns every error in one typed list.
 /// </summary>
 public sealed class ChangeListCompiler(AiToolRegistry registry)
 {
@@ -68,6 +73,22 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string MissingField = "missing_field";
     public const string InvalidArguments = "invalid_arguments";
     public const string AskNeeded = "ask_needed";
+    public const string RecordInTwoChanges = "record_in_two_changes";
+
+    private static readonly HashSet<string> EditKinds = new(StringComparer.Ordinal)
+    {
+        "update_habit", "bulk_update_habits", "bulk_update_habit_emojis", "update_goal"
+    };
+
+    private sealed record HeldRecord(string Source, string Kind, PendingOperationItem Item)
+    {
+        public bool Deletes => Item.Fields.Any(change => change.Field == "delete");
+
+        public bool Edits => EditKinds.Contains(ChangeKinds.KindOf(Kind));
+
+        public IEnumerable<string> EditedFields => Item.Fields.Select(change => change.Field)
+            .Where(name => name is not ("habit_id" or "goal_id"));
+    }
 
     /// <summary>
     /// Checks the list before any write runs. A change of an unknown kind and a change id that repeats are errors. A
@@ -102,13 +123,17 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
-    /// Decides the list after its writes ran: the error of each change that failed, and <c>too_many_previews</c> when the
-    /// previews of the list need more than <see cref="MaxPreviews"/> cards. Older previews do not count.
+    /// Decides the list after its writes ran: the error of each change that failed, then each record that two changes
+    /// contradict on, and <c>too_many_previews</c> when the previews of the list need more than
+    /// <see cref="MaxPreviews"/> cards. Older previews do not count.
     /// </summary>
-    private async Task<IReadOnlyList<ChangeError>> SettleAsync(Guid userId, IReadOnlyList<ChangeResult> results,
-        IPendingAgentOperationStore store, CancellationToken ct)
+    private async Task<IReadOnlyList<ChangeError>> SettleAsync(Guid userId, IReadOnlyList<AiToolCall> changes,
+        IReadOnlyList<ChangeResult> results, Func<IReadOnlyList<HeldPreview>>? earlier, IPendingAgentOperationStore store,
+        CancellationToken ct)
     {
         var errors = results.Where(result => result.Error is not null).Select(result => result.Error!).ToList();
+        if (errors.Count > 0) return errors;
+        errors.AddRange(SharedRecordErrors(changes, results, earlier?.Invoke() ?? []));
         if (errors.Count > 0) return errors;
         var atomic = new List<ChangeResult>();
         var separate = new List<ChangeResult>();
@@ -128,18 +153,61 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
+    /// One error for each change that contradicts an earlier change of the list, or a preview that an earlier list of the
+    /// turn holds, on a record. The records come from the previews, so a change that selects by filter is held too. A
+    /// record that one change deletes takes no other change of any kind. Two edits do not set the same field of one record. Two
+    /// other actions on one record, such as a rename and a skip, are no contradiction. A write that found an earlier preview
+    /// of the turn again does not contradict it.
+    /// </summary>
+    private static IEnumerable<ChangeError> SharedRecordErrors(IReadOnlyList<AiToolCall> changes,
+        IReadOnlyList<ChangeResult> results, IReadOnlyList<HeldPreview> earlier)
+    {
+        var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
+        var listed = results.Where(result => result.Preview is not null).Select(result => result.Preview!.Id).ToHashSet();
+        var held = earlier.Where(preview => !listed.Contains(preview.Preview.Id))
+            .SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview))
+            .Concat(results.Where(result => result.Preview is not null)
+                .SelectMany(result => Records(result.ChangeId, kinds[result.ChangeId], result.Preview!)));
+        return held.GroupBy(entry => entry.Item.EntityId!.Value)
+            .SelectMany(record => record.SelectMany((later, index) => record.Take(index)
+                .Where(first => Contradict(first, later))
+                .Take(1)
+                .Select(first => (Later: later.Source, Earlier: first.Source, Record: record.Key))))
+            .Where(clash => clash.Later != EarlierSource)
+            .GroupBy(clash => (clash.Later, clash.Earlier))
+            .Select(pair => new ChangeError(pair.Key.Later, "arguments", RecordInTwoChanges,
+                pair.Key.Earlier == EarlierSource
+                    ? "A preview of an earlier change list of this request already holds these records. Leave them out of this change, or keep each record in one change only."
+                    : $"The change {pair.Key.Earlier} already holds these records. Keep each record in one of the two changes only.",
+                Candidates: [.. pair.Select(clash => clash.Record.ToString()).Distinct()]));
+    }
+
+    private const string EarlierSource = "";
+
+    private static IEnumerable<HeldRecord> Records(string source, string kind, PendingAgentOperation preview) =>
+        (preview.Items ?? []).Where(item => item.EntityId is not null).Select(item => new HeldRecord(source, kind, item));
+
+    private static bool Contradict(HeldRecord first, HeldRecord second) =>
+        first.Source != second.Source
+        && (first.Deletes || second.Deletes
+            || first.Edits && second.Edits && first.EditedFields.Intersect(second.EditedFields).Any());
+
+    /// <summary>
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
     /// write call of each change that can run. A list with an error holds nothing: <paramref name="withdraw"/> takes back what
     /// the list prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
+    /// <paramref name="earlier"/> reads the previews of the earlier lists of the turn after the writes of this list ran, so a
+    /// later list cannot contradict a preview that still waits, and a preview that a write of this list closed is gone.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
-        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null)
+        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
+        Func<IReadOnlyList<HeldPreview>>? earlier = null)
     {
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
-        var errors = check.Errors.Concat(await SettleAsync(userId, results, store, ct)).ToArray();
+        var errors = check.Errors.Concat(await SettleAsync(userId, check.Runnable, results, earlier, store, ct)).ToArray();
         if (errors.Length == 0)
             return new(results, [], check.Waiting);
         var prepared = ChangeListOutcome.Prepared(results);

@@ -64,7 +64,8 @@ public partial class ProcessUserChatCommandHandler
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
-            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : []);
+            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : [],
+            earlier: () => EarlierPreviewsOfTurn(results));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
@@ -119,6 +120,14 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    /// <summary>
+    /// The previews that the earlier change lists of this turn hold, each with the kind of its write, so one request
+    /// holds each record in one change only across its rounds.
+    /// </summary>
+    private static IReadOnlyList<HeldPreview> EarlierPreviewsOfTurn(ToolExecutionAccumulator results) =>
+        [.. results.Previews.Prepared.Where(preview => results.PendingWriteCalls.ContainsKey(preview.Id))
+            .Select(preview => new HeldPreview(results.PendingWriteCalls[preview.Id].ToolName, preview))];
 
     private string ChangeListInstruction() => ChangeDeclarations.Instruction();
 
