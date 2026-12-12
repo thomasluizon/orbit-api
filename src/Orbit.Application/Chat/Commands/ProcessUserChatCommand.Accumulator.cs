@@ -41,6 +41,12 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The change lists of the turn that failed to compile. The model gets one repair round.</summary>
         public int FailedChangeLists { get; set; }
 
+        /// <summary>A round of this turn called <c>ask</c>, even when the call failed: the model has used its question.</summary>
+        public bool AskCalled { get; set; }
+
+        /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
+        public HashSet<Guid> AskNeededRefused { get; } = [];
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 

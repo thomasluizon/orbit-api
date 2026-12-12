@@ -228,7 +228,7 @@ public partial class ProcessUserChatCommandHandlerTests
         const string sameTitle = "Water - 710ml";
         var writes = new List<AgentExecuteOperationRequest>();
         var run = await RunChangeListAsync(language,
-            children => ChangeList(null, true, RenameChange("no-change", [children[0].Id], sameTitle),
+            children => ChangeList(null, true, RenameChange("no-change", [children[0].Id, children[1].Id], sameTitle),
                 RenameChange("unknown", [Guid.NewGuid()])),
             _ => [Text(language)],
             arrange: (_, _) => _operationExecutor.ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request =>

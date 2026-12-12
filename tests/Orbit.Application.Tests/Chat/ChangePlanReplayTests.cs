@@ -50,15 +50,18 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData("Delete the Water - 710ml habit.", "en")]
     [InlineData("Apaga o hábito Water - 710ml.", "pt-BR")]
-    public async Task ChangePlan_SingularWaterWriteRunsWithNoServerQuestion(string message, string language)
+    public async Task ChangePlan_SingularWaterWriteWithNoQuestionIsRefusedAsAskNeededAndTheServerAsksNothing(string message, string language)
     {
         var run = await RunShortRequestAsync(message, language, children => [DeleteCall(children[..1])], changePlan: true);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
-        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"], "the reply was: " + run.Result.Value.AiMessage);
-        run.Result.Value.PendingOperations.Should().ContainSingle().Which.Items!.Select(item => item.EntityId)
-            .Should().Equal(run.Children[0].Id);
+        run.Held.Should().BeEmpty("a held change with two matching records and no question is refused");
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        var refused = run.ToolResults.SelectMany(round => round).Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
+            .Should().ContainSingle().Subject;
+        refused.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        refused.Candidates.Should().BeEquivalentTo(run.Children.Select(child => child.Id.ToString()));
     }
 
     [Theory]

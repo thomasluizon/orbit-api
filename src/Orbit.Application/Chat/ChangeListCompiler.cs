@@ -67,13 +67,15 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string TooManyPreviews = "too_many_previews";
     public const string MissingField = "missing_field";
     public const string InvalidArguments = "invalid_arguments";
+    public const string AskNeeded = "ask_needed";
 
     /// <summary>
     /// Checks the list before any write runs. A change of an unknown kind and a change id that repeats are errors. A
     /// change whose arguments name a record of <paramref name="askRecords"/> waits for the answer: it does not run, and it
-    /// is not an error of the list.
+    /// is not an error of the list. A change in <paramref name="refused"/> is an error of the list and does not run.
     /// </summary>
-    public ChangeListCheck Check(IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords)
+    public ChangeListCheck Check(IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
+        IReadOnlyList<ChangeError>? refused = null)
     {
         var kinds = ChangeKinds.All(registry).Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
         var runnable = new List<AiToolCall>();
@@ -88,6 +90,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
                 errors.Add(new(change.Id, "kind", UnknownKind, $"{change.Kind} is not a change kind.", [.. kinds.Order(StringComparer.Ordinal)]));
             else if (change.Arguments.ValueKind != JsonValueKind.Object)
                 errors.Add(new(change.Id, "arguments", InvalidArguments, "The arguments of a change are an object."));
+            else if (refused?.FirstOrDefault(error => error.Change == change.Id) is { } refusal)
+                errors.Add(refusal);
             else if (RecordIds(change.Arguments).Where(askRecords.Contains).ToArray() is { Length: > 0 } held)
                 waiting.Add(new(change.Id, "arguments", WaitsForAnswer, "This change names a record of the question in the same response.",
                     Candidates: [.. held.Select(id => id.ToString())]));
@@ -131,9 +135,9 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
-        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null)
+        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null)
     {
-        var check = Check(changes, askRecords);
+        var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
         var errors = check.Errors.Concat(await SettleAsync(userId, results, store, ct)).ToArray();
         if (errors.Length == 0)

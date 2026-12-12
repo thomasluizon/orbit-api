@@ -53,6 +53,93 @@ public partial class ProcessUserChatCommandHandler
             : new(null, TypedAskError(call, "ask_invalid_arguments", new Dictionary<string, object?> { ["detail"] = result.Error }));
     }
 
+    /// <summary>
+    /// The refusal of a change that names one record of a set of records with one title when nothing asks which one. The person
+    /// answered no question about that set and the turn can ask one, so the model gets <c>ask_needed</c> once for each record set: it asks, or it sends the
+    /// change again when the message already tells the records apart. A change on two or more records of the set (a count, an
+    /// order or the whole set), or on a record that no other record shares a title with, is never refused.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
+        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
+    {
+        if (results.AskCalled || request.BlockAnswer is not null)
+            return [];
+        var question = LastAssistantQuestion(request.History);
+        var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
+        var refused = new List<ChangeError>();
+        foreach (var change in changes)
+        {
+            var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
+            var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
+                .Where(group => group.Count > 1 && group.Count(habit => named.Contains(habit.Id)) == 1
+                    && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title)))
+                .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
+            if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
+                continue;
+            results.AskNeededRefused.UnionWith(shared);
+            refused.Add(new(change.Id, "arguments", ChangeListCompiler.AskNeeded,
+                "Records with one title fit this change and nothing in this response asks which one. When the message, the conversation or the account does not tell them apart, send one ask with about set to the candidates and no change on them. Otherwise send this change again.",
+                Candidates: [.. shared.Select(id => id.ToString())]));
+        }
+        return refused;
+    }
+
+    /// <summary>
+    /// The questions of the last assistant message, or <c>null</c> when it asks none. A recorded conversation keeps the model
+    /// context as JSON, wrapped under <c>data</c> when the recorder shortened it, so only its <c>assistant_text</c> and the
+    /// questions of its <c>ask</c> blocks count, never a tool payload or a habit title.
+    /// </summary>
+    private static string? LastAssistantQuestion(IReadOnlyList<ChatHistoryMessage>? history)
+    {
+        if (history?.LastOrDefault() is not { Role: "assistant" } last)
+            return null;
+        if (!last.ServerOwned)
+            return last.Content.Contains('?') ? last.Content : null;
+        var (text, blocks) = RecordedQuestions(last.Content);
+        var questions = string.Join('\n', text.Contains('?') ? blocks.Prepend(text) : blocks);
+        return questions.Length == 0 ? null : questions;
+    }
+
+    private static (string Text, IReadOnlyList<string> Blocks) RecordedQuestions(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var root = Unwrapped(document.RootElement);
+            var parts = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("assistant_parts", out var response)
+                ? Unwrapped(response) : default;
+            return (StringProperty(root, "assistant_text") ?? string.Empty, [.. BlockQuestions(parts)]);
+        }
+        catch (JsonException)
+        {
+            return (content, []);
+        }
+    }
+
+    private static JsonElement Unwrapped(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty("truncated", out var truncated)
+        && truncated.ValueKind == JsonValueKind.True && element.TryGetProperty("data", out var data) ? data : element;
+
+    private static IEnumerable<string> BlockQuestions(JsonElement response)
+    {
+        if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            yield break;
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("block", out var block))
+                continue;
+            if (StringProperty(block, "question") is { Length: > 0 } question)
+                yield return question;
+            if (block.ValueKind == JsonValueKind.Object && block.TryGetProperty("questions", out var items) && items.ValueKind == JsonValueKind.Array)
+                foreach (var prompt in items.EnumerateArray().Select(item => StringProperty(item, "prompt")).OfType<string>())
+                    yield return prompt;
+        }
+    }
+
+    private static string? StringProperty(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
     private static ToolCallOutcome TypedAskError(AiToolCall call, string code, IReadOnlyDictionary<string, object?>? details = null) =>
         new(TypedToolError(call, code, details), null, null, null, null, FailureKey: code);
 

@@ -153,7 +153,7 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     private async Task<ShortRequestRun> RunShortRequestAsync(string message, string language, Func<Habit[], AiToolCall[]> writes,
         AiToolCall[]? firstRound = null, bool parts = true, string lookup = """{"search":"Water 710ml","orbit_read_complete":false}""",
-        bool changePlan = false)
+        bool changePlan = false, List<ChatHistoryMessage>? history = null, bool resend = false)
     {
         if (changePlan)
             EnableChangePlan();
@@ -179,8 +179,10 @@ public partial class ProcessUserChatCommandHandlerTests
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = writes(children) }),
-                Result.Success(new AiResponse { TextMessage = language == "en" ? "Review the changes." : "Revise as mudanças." }));
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message,
+                resend ? [Result.Success(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = writes(children) }),
+                    Result.Success(new AiResponse { TextMessage = language == "en" ? "Review the changes." : "Revise as mudanças." })]
+                : [Result.Success(new AiResponse { TextMessage = language == "en" ? "Review the changes." : "Revise as mudanças." })]);
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history,
             ClientContext: new(SupportsParts: parts, PartKinds: parts ? ["habitList", "choice"] : null,
                 SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
         return new ShortRequestRun(result, held, children, toolResults);

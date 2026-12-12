@@ -42,6 +42,7 @@ public partial class ProcessUserChatCommandHandler
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
         var changes = changeCalls.SelectMany(ChangeDeclarations.Read).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
+        results.AskCalled |= ask is not null;
         var askRecords = ask is null ? new HashSet<Guid>()
             : WithHierarchy(ChangeListCompiler.RecordIds(AskTool.ExecutionArguments(ask.Args)).ToHashSet(), results.AllHabits);
         var others = calls.Where(call => !changeCalls.Contains(call) && call.Name != "ask")
@@ -62,7 +63,8 @@ public partial class ProcessUserChatCommandHandler
             },
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
-                [.. prepared.Select(preview => preview.Id)]));
+                [.. prepared.Select(preview => preview.Id)]),
+            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : []);
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
