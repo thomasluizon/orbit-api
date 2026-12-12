@@ -288,17 +288,8 @@ public sealed class ChangeListCompilerTests
     }
 
     [Fact]
-    public void Read_TheWrapperGivesEachChangeAndTheKindsShapeDropsThePlanTitle()
+    public void Read_AChangeCallDropsThePlanTitle()
     {
-        var wrapper = new AiToolCall(ChangeDeclarations.WrapperName, "list", JsonSerializer.SerializeToElement(new
-        {
-            changes = new object[] { new { id = "a", kind = "bulk_delete_habits", arguments = new { habit_ids = new[] { "x" } } }, new { kind = "manage_subscription", arguments = new { } } },
-            plan_title = "Tidy"
-        }));
-        ChangeDeclarations.Read(wrapper, ChangeDeclarationShape.Wrapper).Select(change => (change.Id, change.Kind))
-            .Should().Equal(("a", "bulk_delete_habits"), ("list/1", "manage_subscription"));
-        ChangeDeclarations.PlanTitle([wrapper]).Should().Be("Tidy");
-
         var kind = new AiToolCall("bulk_delete_habits", "call", JsonSerializer.SerializeToElement(new { habit_ids = new[] { "x" }, plan_title = "Tidy" }));
         var change = ChangeDeclarations.Read(kind, ChangeDeclarationShape.Kinds).Should().ContainSingle().Subject;
         change.Id.Should().Be("call");

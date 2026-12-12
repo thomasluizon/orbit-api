@@ -22,13 +22,11 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_AFailedListKeepsAnEarlierPreviewThatTheStoreHandedToItsChange(ChangeDeclarationShape shape, string language)
     {
         PendingAgentOperation? earlier = null;
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, null, true, DeleteChange("delete", children[4..]), RenameChange("rename", [Guid.NewGuid()])),
+            children => ChangeList(null, true, DeleteChange("delete", children[4..]), RenameChange("rename", [Guid.NewGuid()])),
             _ => [Text(language)],
             arrange: (store, children) => earlier = StoreHeldWrite(store, "bulk_delete_habits",
                 JsonSerializer.Serialize(new { habit_ids = children[4..].Select(child => child.Id.ToString()).Order(StringComparer.Ordinal) }), "earlier-delete"));
@@ -49,14 +47,12 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_AFailedListKeepsThePreviewOfAnEarlierRoundAndItsRepairCompletesTheRequest(ChangeDeclarationShape shape, string language)
     {
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, null, false, DeleteChange("delete", children[4..])),
-            children => [ChangeList(shape, null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
-                ChangeList(shape, null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
+            children => ChangeList(null, false, DeleteChange("delete", children[4..])),
+            children => [ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
+                ChangeList(null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.ToolResults.Should().HaveCount(2, "the first list continues, the second list fails, and the repair ends the turn");
@@ -77,12 +73,12 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
+    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
     public async Task ChangeList_ASecondFailedListWithdrawsThePreviewOfAnEarlierRoundAndSaysSo(ChangeDeclarationShape shape, string language)
     {
-        var failing = (Habit[] children) => ChangeList(shape, null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
+        var failing = (Habit[] children) => ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, null, false, DeleteChange("delete", children[4..])),
+            children => ChangeList(null, false, DeleteChange("delete", children[4..])),
             children => [failing(children), failing(children), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);

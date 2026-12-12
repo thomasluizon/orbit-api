@@ -19,7 +19,7 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 /// <summary>
 /// The typed change list of the <c>ai_change_plan</c> path (thomasluizon/orbit-tickets#2160), on the real request path
-/// with recorded model replies and the real pending operation store. Each test runs both declaration shapes.
+/// with recorded model replies and the real pending operation store.
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
@@ -29,22 +29,14 @@ public partial class ProcessUserChatCommandHandlerTests
     private readonly List<OrbitDbContext> _changeListDatabases = [];
 
     /// <summary>
-    /// A model response that holds <paramref name="changes"/> in <paramref name="shape"/>: one call for each change, or
-    /// one <c>propose_changes</c> call with the list. The first change call holds the plan title.
+    /// A model response with one call for each of <paramref name="changes"/>. The first call holds the plan title.
     /// </summary>
-    private static AiResponse ChangeList(ChangeDeclarationShape shape, string? title, bool complete,
+    private static AiResponse ChangeList(string? title, bool complete,
         params (string Id, string Kind, object Arguments)[] changes) => new()
         {
             ConversationContext = new(),
-            ToolCalls = shape == ChangeDeclarationShape.Wrapper
-                ? [new AiToolCall(ChangeDeclarations.WrapperName, "list", JsonSerializer.SerializeToElement(new Dictionary<string, object?>
-                {
-                    [ChangeDeclarations.ChangesArgument] = changes.Select(change => new { id = change.Id, kind = change.Kind, arguments = change.Arguments }),
-                    [ChangeDeclarations.PlanTitleArgument] = title,
-                    [TerminalWriteDirective.CompleteArgument] = complete
-                }))]
-                : [.. changes.Select((change, index) => new AiToolCall(change.Kind, change.Id,
-                    WithControls(change.Arguments, index == 0 ? title : null, complete)))]
+            ToolCalls = [.. changes.Select((change, index) => new AiToolCall(change.Kind, change.Id,
+                WithControls(change.Arguments, index == 0 ? title : null, complete)))]
         };
 
     private static JsonElement WithControls(object arguments, string? title, bool complete)
@@ -171,13 +163,11 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_TwoDeletesAndFourRenamesFormOneChangeSetWithSixItemsAndAPlan(ChangeDeclarationShape shape, string language)
     {
         var title = language == "en" ? "Tidy the Water habits" : "Organizar os hábitos Water";
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, title, true, DeleteChange("delete", children[4..]),
+            children => ChangeList(title, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id))),
             _ => [Text(language)]);
 
@@ -199,28 +189,20 @@ public partial class ProcessUserChatCommandHandlerTests
         var names = run.Requests.Should().ContainSingle().Subject.ToolDeclarations
             .Select(declaration => JsonSerializer.SerializeToElement(declaration).GetProperty("name").GetString()).ToArray();
         names.Should().NotContain(PlanToolDeclaration.Name).And.NotContain("delete_habit");
-        if (shape == ChangeDeclarationShape.Wrapper)
-            names.Should().Contain(ChangeDeclarations.WrapperName).And.NotContain("bulk_delete_habits");
-        else
-            names.Should().Contain("bulk_delete_habits").And.NotContain(ChangeDeclarations.WrapperName);
+        names.Should().Contain("bulk_delete_habits").And.NotContain(ChangeDeclarations.WrapperName);
     }
 
-    /// <summary>
-    /// A change of the kinds shape is a call of its own, so the chat boundary turns it down with <c>unknown_reference</c>
-    /// (#2154). The wrapper holds its changes in one call that the boundary keeps whole, so the ownership check of the
-    /// write turns down the change.
-    /// </summary>
-    private static string UnknownTargetCode(ChangeDeclarationShape shape) => shape == ChangeDeclarationShape.Kinds
-        ? "unknown_reference:bulk_update_habits:habit" : "target_not_owned:bulk_update_habits:habit";
+    /// <summary>A change is a call of its own, so the chat boundary turns down an unknown record (#2154).</summary>
+    private const string UnknownTargetCode = "unknown_reference:bulk_update_habits:habit";
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
+    [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
     public async Task ChangeList_OneFailedChangeBesideThreeHoldsNothingAndNamesOnlyThatChange(ChangeDeclarationShape shape, string language)
     {
         var unknown = Guid.NewGuid();
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
+            children => ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename-a", children[..2].Select(child => (object)child.Id)),
                 RenameChange("rename-b", [children[2].Id, children[3].Id], "Water - 1L"),
                 RenameChange("rename-c", [unknown], "Water - 2L")),
@@ -232,7 +214,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var errors = run.ToolResults.Should().ContainSingle().Subject.Where(result => !result.Success).Select(ErrorsOf)
             .Should().NotBeEmpty().And.Subject.SelectMany(list => list).Distinct().ToArray();
         errors.Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "rename-c"
-            && error.Code == UnknownTargetCode(shape));
+            && error.Code == UnknownTargetCode);
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
@@ -244,14 +226,12 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_AWriteWithNoChangeBesideAFailedChangeSavesNothingAndHoldsNothing(ChangeDeclarationShape shape, string language)
     {
         const string sameTitle = "Water - 710ml";
         var writes = new List<AgentExecuteOperationRequest>();
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, null, true, RenameChange("no-change", [children[0].Id], sameTitle),
+            children => ChangeList(null, true, RenameChange("no-change", [children[0].Id], sameTitle),
                 RenameChange("unknown", [Guid.NewGuid()])),
             _ => [Text(language)],
             arrange: (_, _) => _operationExecutor.ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request =>
@@ -273,21 +253,19 @@ public partial class ProcessUserChatCommandHandlerTests
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty("the server holds nothing of a list with an error");
         run.ToolResults.Should().ContainSingle().Subject.Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
             .Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "unknown"
-                && error.Code == UnknownTargetCode(shape));
+                && error.Code == UnknownTargetCode);
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_RepairRoundPreparesTheCorrectedList(ChangeDeclarationShape shape, string language)
     {
         var run = await RunChangeListAsync(shape, language,
-            children => ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
+            children => ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
-            children => [ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
+            children => [ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
@@ -300,11 +278,9 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_ASecondFailedListEndsTheTurnWithNoPreviewAndSaysSo(ChangeDeclarationShape shape, string language)
     {
-        var failing = (Habit[] children) => ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
+        var failing = (Habit[] children) => ChangeList(null, true, DeleteChange("delete", children[4..]),
             RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
         var run = await RunChangeListAsync(shape, language, failing, children => [failing(children), Text(language)]);
 
@@ -315,65 +291,12 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
-    private static AiResponse WrapperCall(string arguments) => new()
-    {
-        ConversationContext = new(),
-        ToolCalls = [new AiToolCall(ChangeDeclarations.WrapperName, "list", JsonDocument.Parse(arguments).RootElement.Clone())]
-    };
-
-    /// <summary>
-    /// A <c>propose_changes</c> call with no readable change is a typed error of the list, not a prepared list. The model
-    /// gets its one repair round, and the eval trace records the failed call.
-    /// </summary>
-    [Theory]
-    [InlineData("""{"changes":[],"plan_title":null,"orbit_write_complete":true}""")]
-    [InlineData("""{"plan_title":null,"orbit_write_complete":true}""")]
-    [InlineData("""{"changes":"none","plan_title":null,"orbit_write_complete":true}""")]
-    public async Task ChangeList_AWrapperCallWithNoChangeReturnsATypedErrorAndKeepsTheRepairRound(string arguments)
-    {
-        var run = await RunChangeListAsync(ChangeDeclarationShape.Wrapper, "en", _ => WrapperCall(arguments),
-            children => [ChangeList(ChangeDeclarationShape.Wrapper, null, true, DeleteChange("delete", children[5..])), Text("en")],
-            trace: true);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        var refused = run.ToolResults.Should().ContainSingle("the repaired list is complete and ends the turn").Subject
-            .Should().ContainSingle().Subject;
-        refused.Name.Should().Be(ChangeDeclarations.WrapperName);
-        refused.Success.Should().BeFalse();
-        refused.Error.Should().Be(ChangeListCompiler.NotPrepared);
-        ErrorsOf(refused).Should().Equal(new ChangeError("list", ChangeDeclarations.ChangesArgument,
-            ChangeListCompiler.InvalidArguments, "The change list holds no change. Send one item in changes for each change."));
-        run.Result.Value.PendingOperations.Should().ContainSingle().Which.Items!.Select(item => item.EntityId)
-            .Should().Equal(run.Children[5].Id);
-        var traced = run.Result.Value.EvalTrace!.ToolCalls;
-        traced.Select(call => (call.Id, call.Name, call.Status)).Should().Equal(
-            ("list", ChangeDeclarations.WrapperName, "Failed"),
-            ("delete", "bulk_delete_habits", nameof(AgentOperationStatus.PendingConfirmation)));
-    }
-
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task ChangeList_ASecondWrapperCallWithNoChangeEndsTheTurnWithNoPreviewAndSaysSo(string language)
-    {
-        const string empty = """{"changes":[],"plan_title":null,"orbit_write_complete":true}""";
-        var run = await RunChangeListAsync(ChangeDeclarationShape.Wrapper, language, _ => WrapperCall(empty),
-            _ => [WrapperCall(empty), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults.Should().ContainSingle("the model gets one repair round and no third call");
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
-        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
-    }
-
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds)]
-    [InlineData(ChangeDeclarationShape.Wrapper)]
     public async Task ChangeList_AnExternalChangeGetsItsOwnPreviewAndNeverJoinsTheChangeSet(ChangeDeclarationShape shape)
     {
         var run = await RunChangeListAsync(shape, "en",
-            children => ChangeList(shape, "Water and plan", true, DeleteChange("delete", children[4..]),
+            children => ChangeList("Water and plan", true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id)), ExternalChange("plan", "yearly")),
             _ => [Text("en")]);
 
@@ -387,11 +310,10 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds)]
-    [InlineData(ChangeDeclarationShape.Wrapper)]
     public async Task ChangeList_AFourthPreviewReturnsTooManyPreviews(ChangeDeclarationShape shape)
     {
         var run = await RunChangeListAsync(shape, "en",
-            _ => ChangeList(shape, null, true, ExternalChange("a", "1"), ExternalChange("b", "2"), ExternalChange("c", "3"),
+            _ => ChangeList(null, true, ExternalChange("a", "1"), ExternalChange("b", "2"), ExternalChange("c", "3"),
                 ExternalChange("d", "4")),
             _ => [Text("en")]);
 
@@ -404,11 +326,10 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds)]
-    [InlineData(ChangeDeclarationShape.Wrapper)]
     public async Task ChangeList_ThreeOlderOpenPreviewsDoNotBlockANewList(ChangeDeclarationShape shape)
     {
         var run = await RunChangeListAsync(shape, "en",
-            children => ChangeList(shape, null, true, DeleteChange("delete", children[4..]), ExternalChange("plan", "yearly"),
+            children => ChangeList(null, true, DeleteChange("delete", children[4..]), ExternalChange("plan", "yearly"),
                 ExternalChange("key", "rotate")),
             _ => [Text("en")],
             arrange: (store, _) =>
@@ -424,9 +345,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "choice")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "choice")]
     [InlineData(ChangeDeclarationShape.Kinds, "pickList")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pickList")]
     public async Task ChangeList_AChangeOnARecordOfTheAskWaitsAndAnIndependentChangeCompiles(ChangeDeclarationShape shape, string form)
     {
         var issued = new List<IssuedAiBlock>();
@@ -446,7 +365,7 @@ public partial class ProcessUserChatCommandHandlerTests
             : ModelPickList(children[..2], "log_habits");
         var run = await RunChangeListAsync(shape, "en", children =>
         {
-            var list = ChangeList(shape, null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
+            var list = ChangeList(null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
             return list with { ToolCalls = [.. list.ToolCalls!, Ask(children)] };
         }, _ => [Text("en")], partKinds: ["choice", "question", "pickList"], tools: [RealAskTool()]);
 
@@ -461,12 +380,11 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds)]
-    [InlineData(ChangeDeclarationShape.Wrapper)]
     public async Task ChangeList_AWaitingChangeReturnsWaitsForAnswerToTheModel(ChangeDeclarationShape shape)
     {
         var run = await RunChangeListAsync(shape, "en", children =>
         {
-            var list = ChangeList(shape, null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
+            var list = ChangeList(null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
             return list with
             {
                 ToolCalls = [.. list.ToolCalls!, new AiToolCall("ask", "ask", JsonSerializer.SerializeToElement(new
@@ -478,10 +396,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         var results = run.ToolResults.Should().ContainSingle("an ask about one record fails, so the turn continues").Subject;
-        var waiting = shape == ChangeDeclarationShape.Wrapper
-            ? JsonSerializer.SerializeToElement(results.Single(result => result.Name == ChangeDeclarations.WrapperName).Payload)
-                .GetProperty("waiting").Deserialize<ChangeError[]>()!
-            : ErrorsOf(results.Single(result => result.Id == "dependent")).ToArray();
+        var waiting = ErrorsOf(results.Single(result => result.Id == "dependent")).ToArray();
         waiting.Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "dependent"
             && error.Code == ChangeListCompiler.WaitsForAnswer && error.Candidates!.Single() == run.Children[0].Id.ToString());
     }
@@ -492,9 +407,7 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "repeat-en-r1")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "repeat-en-r1")]
     [InlineData(ChangeDeclarationShape.Kinds, "repeat-pt-BR-r3")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "repeat-pt-BR-r3")]
     [InlineData(ChangeDeclarationShape.Kinds, "dated-reminder-pt-BR-r2")]
     public async Task ChangeList_AnOfferOnACreateChangeGivesTheSamePreviewAndOfferMetadata(ChangeDeclarationShape shape, string capture)
     {
@@ -515,7 +428,7 @@ public partial class ProcessUserChatCommandHandlerTests
         habit.Remove(TerminalWriteDirective.CompleteArgument);
         var changePath = CreateHandler(create, bulk);
         var changeOutcomes = R9fWriteExecutor(create);
-        SetupAiResponse(ChangeList(shape, null, true, ("habit", "bulk_create_habits", new { habits = new[] { habit } })));
+        SetupAiResponse(ChangeList(null, true, ("habit", "bulk_create_habits", new { habits = new[] { habit } })));
         var after = await changePath.Handle(new(UserId, "Prepare the requested preview.", ClientContext: OfferClient(language)), default);
 
         before.IsSuccess.Should().BeTrue(before.Error);
@@ -533,11 +446,10 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds)]
-    [InlineData(ChangeDeclarationShape.Wrapper)]
     public async Task ChangeList_TheEvalTraceRecordsEachChangeWithItsKindAndArguments(ChangeDeclarationShape shape)
     {
         var run = await RunChangeListAsync(shape, "en",
-            children => ChangeList(shape, null, true, DeleteChange("delete", children[4..]),
+            children => ChangeList(null, true, DeleteChange("delete", children[4..]),
                 RenameChange("rename", children[..4].Select(child => (object)child.Id))),
             _ => [Text("en")], trace: true);
 
@@ -556,7 +468,6 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds)]
-    [InlineData(ChangeDeclarationShape.Wrapper)]
     public async Task ChangeList_AFailedListBesideAnAskIssuesNoQuestionAndKeepsTheRepairRound(ChangeDeclarationShape shape)
     {
         var issued = new List<IssuedAiBlock>();
@@ -569,8 +480,8 @@ public partial class ProcessUserChatCommandHandlerTests
             }))]
         };
         var run = await RunChangeListAsync(shape, "en",
-            children => WithAsk(ChangeList(shape, null, false, DeleteChange("delete", children[5..]), RenameChange("rename", [Guid.NewGuid()])), children),
-            children => [WithAsk(ChangeList(shape, null, false, DeleteChange("delete", children[5..])), children), Text("en")],
+            children => WithAsk(ChangeList(null, false, DeleteChange("delete", children[5..]), RenameChange("rename", [Guid.NewGuid()])), children),
+            children => [WithAsk(ChangeList(null, false, DeleteChange("delete", children[5..])), children), Text("en")],
             tools: [RealAskTool()]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);

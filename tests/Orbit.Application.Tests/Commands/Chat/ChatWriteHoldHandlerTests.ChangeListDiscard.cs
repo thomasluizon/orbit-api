@@ -16,16 +16,10 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// </summary>
 public sealed partial class ChatWriteHoldHandlerTests
 {
-    private static AiResponse ChangeListResponse(ChangeDeclarationShape shape, bool complete, params (string Id, string Kind, object Arguments)[] changes) => new()
+    private static AiResponse ChangeListResponse(bool complete, params (string Id, string Kind, object Arguments)[] changes) => new()
     {
         ConversationContext = new(),
-        ToolCalls = [.. shape == ChangeDeclarationShape.Wrapper
-            ? [new AiToolCall(ChangeDeclarations.WrapperName, "list", JsonSerializer.SerializeToElement(new Dictionary<string, object?>
-            {
-                [ChangeDeclarations.ChangesArgument] = changes.Select(change => new { id = change.Id, kind = change.Kind, arguments = change.Arguments }),
-                [TerminalWriteDirective.CompleteArgument] = complete
-            }))]
-            : changes.Select(change => new AiToolCall(change.Kind, change.Id, WithComplete(change.Arguments, complete)))]
+        ToolCalls = [.. changes.Select(change => new AiToolCall(change.Kind, change.Id, WithComplete(change.Arguments, complete)))]
     };
 
     private static JsonElement WithComplete(object arguments, bool complete)
@@ -43,8 +37,6 @@ public sealed partial class ChatWriteHoldHandlerTests
     [Theory]
     [InlineData(ChangeDeclarationShape.Kinds, "en")]
     [InlineData(ChangeDeclarationShape.Kinds, "pt-BR")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "en")]
-    [InlineData(ChangeDeclarationShape.Wrapper, "pt-BR")]
     public async Task ChangeList_AFailedListKeepsTheDiscardOfAnEarlierPreviewThatAReadCallOfTheResponseMade(ChangeDeclarationShape shape, string language)
     {
         var parents = ParentAccount(language);
@@ -57,14 +49,14 @@ public sealed partial class ChatWriteHoldHandlerTests
             .Returns(Result.Success(new AiResponse
             {
                 ConversationContext = new(),
-                ToolCalls = [RemoveEveryItem(earlier), .. ChangeListResponse(shape, true,
+                ToolCalls = [RemoveEveryItem(earlier), .. ChangeListResponse(true,
                     ("edit", "update_habit", new { habit_id = UnknownHabitId, description = "Quiet time" })).ToolCalls!]
             }));
         var forwarded = new List<IReadOnlyList<AiToolCallResult>>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => forwarded.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(ChangeListResponse(shape, true,
+            .Returns(Result.Success(ChangeListResponse(true,
                     ("edit", "update_habit", new { habit_id = parents[1].Id, description = "Quiet time" }))),
                 Result.Success(new AiResponse { TextMessage = "Done." }));
 

@@ -12,9 +12,8 @@ using Xunit.Abstractions;
 namespace Orbit.Infrastructure.Tests.AI;
 
 /// <summary>
-/// The offline schema checks of the typed change list (thomasluizon/orbit-tickets#2160) for each declaration shape and
-/// each client catalog, on the real declarations that the provider probe sends. They do not prove provider acceptance;
-/// only the probe does.
+/// The offline schema checks of the typed change list (thomasluizon/orbit-tickets#2160) for each client catalog,
+/// on the real declarations that the provider probe sends. They do not prove provider acceptance; only the probe does.
 /// </summary>
 public sealed class ChangeListCatalogTests(ITestOutputHelper output)
 {
@@ -39,9 +38,8 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
     public static TheoryData<ChangeDeclarationShape, string> Catalogs()
     {
         var data = new TheoryData<ChangeDeclarationShape, string>();
-        foreach (var shape in new[] { ChangeDeclarationShape.Wrapper, ChangeDeclarationShape.Kinds })
-            foreach (var client in ChangeListCatalogs.Clients)
-                data.Add(shape, client);
+        foreach (var client in ChangeListCatalogs.Clients)
+            data.Add(ChangeDeclarationShape.Kinds, client);
         return data;
     }
 
@@ -68,17 +66,8 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
         }
         var names = catalog.Tools.Keys.ToArray();
         names.Should().NotContain(PlanToolDeclaration.Name).And.NotContain(MergedForms);
-        if (shape == ChangeDeclarationShape.Wrapper)
-        {
-            names.Should().Contain(ChangeDeclarations.WrapperName).And.NotContain(Kinds);
-            completion.Should().Be(1, "the wrapper holds the completion argument once");
-            dismissal.Should().Be(client == "offers" ? names.Length : 0);
-        }
-        else
-        {
-            names.Should().Contain(Kinds).And.NotContain(ChangeDeclarations.WrapperName);
-            completion.Should().Be(Kinds.Length);
-        }
+        names.Should().Contain(Kinds).And.NotContain(ChangeDeclarations.WrapperName);
+        completion.Should().Be(Kinds.Length);
     }
 
     private const string AcceptVariable = "ORBIT_ACCEPT_CHANGE_LIST_BASELINE";
@@ -95,7 +84,7 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
     private static readonly SemaphoreSlim BaselineGate = new(1, 1);
 
     /// <summary>
-    /// The schema of each declaration of each shape and client catalog is pinned by its hash. A change to a declaration
+    /// The schema of each declaration of each client catalog is pinned by its hash. A change to a declaration
     /// fails this test until the baseline is regenerated with <c>ORBIT_ACCEPT_CHANGE_LIST_BASELINE=1</c> and the change
     /// is reviewed.
     /// </summary>
