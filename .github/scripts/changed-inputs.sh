@@ -21,7 +21,12 @@ pattern() {
     # Docker migration bundle: the image copies only src/; Orbit.Memory.Tests links files from
     # tests/Shared and tests/Orbit.Infrastructure.Tests.
     docker) echo '^(src|tests/(Shared|Orbit\.Memory\.Tests|Orbit\.Infrastructure\.Tests))/|^(Dockerfile|\.dockerignore|Directory\.Build\.(props|targets)|global\.json|CodeMetricsConfig\.txt)$|^\.github/(scripts/(api-memory-[^/]+|changed-inputs\.sh)|workflows/test\.yml)$' ;;
-    openapi) echo '^src/Orbit\.Api/(openapi[^/]*\.json|OpenApi/artifacts\.json)$|^(\.oasdiff\.yaml|\.github/oasdiff-levels\.txt)$|^\.github/(scripts/(openapi_artifacts\.py|changed-inputs\.sh)|workflows/test\.yml)$' ;;
+    # OpenAPI Breaking-Change Gate steps of Guards.
+    openapi) echo '^src/Orbit\.Api/(openapi[^/]*\.json|OpenApi/artifacts\.json)$|^(\.oasdiff\.yaml|\.github/oasdiff-levels\.txt)$|^\.github/(scripts/(openapi_artifacts\.py|changed-inputs\.sh)|workflows/guards\.yml)$' ;;
+    # Dependency Review step of Guards: a project file, a lock file or a workflow.
+    deps) echo '(^|/)[^/]+\.(csproj|slnx)$|(^|/)Directory\.(Packages|Build)\.(props|targets)$|(^|/)(packages\.lock\.json|package(-lock)?\.json)$|^(global\.json|\.config/dotnet-tools\.json)$|^\.github/(workflows/|dependabot\.yml$|scripts/changed-inputs\.sh$)' ;;
+    # Render infrastructure steps of Guards. The infra tests read every tracked Markdown file.
+    infra) echo '^infra/|\.md$|^\.github/workflows/(guards|release|staging-reseed|staging-postgres-access-reconcile)\.yml$|^\.github/scripts/(render-release\.sh|staging-reseed[^/]*|[^/]*postgres-access[^/]*|changed-inputs\.sh)$' ;;
     # CodeQL legs, named after the matrix language.
     csharp) echo '^src/|^(Directory\.Build\.(props|targets)|global\.json)$|^\.github/(scripts/changed-inputs\.sh|workflows/codeql\.yml)$' ;;
     actions) echo '^\.github/(workflows|actions)/|^\.github/scripts/changed-inputs\.sh$' ;;
