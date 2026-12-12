@@ -2,7 +2,7 @@
 
 The webhook handler refuses each event whose API version is outside the major release of the pinned `Stripe.net` (`StripeConfiguration.ApiVersion`). Stripe fixes the version of an endpoint when you create it, so the endpoint does not follow a package update. `/health/stripe` lists the versions of the enabled endpoints for `/api/subscriptions/webhook` and the library version.
 
-Release API reads `/health/stripe` three times. Before the production deploy, it compares the library version of staging at the selected SHA with the production endpoint versions. `force_unstaged` skips this check. After each deploy, it checks the environment against its own endpoints. The staging deployment record waits for the staging check.
+Release API reads `/health/stripe` three times. Before the production deploy, it compares the library version of staging at the selected SHA with the production endpoint versions. `force_unstaged` skips this check. After each deploy, it checks the environment against its own endpoints. The staging deployment record waits for the staging check. Each check polls the library side every 5 seconds for up to 180 seconds, until `/health/stripe` serves the released commit, because an old instance can still answer while Render switches. The check fails with the attempts, the elapsed time and the last commit when the budget ends.
 
 Before you release a `Stripe.net` update that changes the major release, change the endpoint version in each environment. Production uses Stripe live mode and the service `orbit-api`. Staging uses Stripe test mode and the service `orbit-api-staging`. Do these steps in order:
 
