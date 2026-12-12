@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parse, visit } from 'graphql'
+import MarkdownIt from 'markdown-it'
 
 const repositoryRoot = new URL('..', import.meta.url)
 const recordUrl = new URL('./evidence/cloudflare-graphql-agent-queries.json', import.meta.url)
 const fixtureDirectory = 'infra/fixtures/graphql-docs/'
+const markdownParser = new MarkdownIt()
 const datasetParents = new Set(['zones', 'accounts'])
 const filterCombinators = new Set(['AND', 'OR'])
 
@@ -18,28 +20,11 @@ export function listMarkdownFiles(root = repositoryRoot) {
     .filter(file => file && !file.startsWith(fixtureDirectory))
 }
 
-function openingFence(line) {
-  const text = line.trimStart()
-  const ticks = text.length - text.replace(/^`+/, '').length
-  if (line.length - text.length > 3 || ticks < 3) return null
-  return { ticks, info: text.slice(ticks).trim().split(/\s+/)[0].toLowerCase() }
-}
-
 export function extractFences(markdown) {
-  const fences = []
-  let open = null
-  markdown.split(/\r?\n/).forEach((line, index) => {
-    const fence = openingFence(line)
-    if (!open) {
-      if (fence) open = { ...fence, line: index + 1, body: [] }
-    } else if (fence && fence.ticks >= open.ticks && fence.info === '') {
-      if (open.info === 'graphql' || open.info === 'gql') fences.push({ line: open.line, source: open.body.join('\n') })
-      open = null
-    } else {
-      open.body.push(line)
-    }
-  })
-  return fences
+  return markdownParser
+    .parse(markdown, {})
+    .filter(token => token.type === 'fence' && ['graphql', 'gql'].includes(token.info.trim().split(/\s+/)[0].toLowerCase()))
+    .map(token => ({ line: token.map[0] + 1, source: token.content }))
 }
 
 function childFields(field) {
@@ -108,9 +93,11 @@ export function checkFence(source, record, where) {
         problems.push(...checkDataset(node, record.datasets[name], where))
       } else if (datasetParents.has(name)) {
         for (const child of childFields(node)) {
-          if (child.kind !== 'Field' || child.name.value === '__typename' || Object.hasOwn(record.datasets, child.name.value)) continue
-          datasets += 1
-          problems.push(`${where}: record the introspection of ${child.name.value} in infra/evidence/ first`)
+          if (child.kind !== 'Field') problems.push(`${where}: a fragment inside ${name} hides its names from the check, write the fields out`)
+          else if (child.name.value !== '__typename' && !Object.hasOwn(record.datasets, child.name.value)) {
+            datasets += 1
+            problems.push(`${where}: record the introspection of ${child.name.value} in infra/evidence/ first`)
+          }
         }
       }
     },

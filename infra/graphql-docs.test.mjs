@@ -48,6 +48,32 @@ test('a fragment inside a dataset fails because it hides names from the check', 
   assert.ok(check(mutate('        count\n', '        ... on Anything { count }\n'))[0].includes('fragment'))
 })
 
+const badQuery = () => fixture('bad-filter-field.md').trim().split('\n').slice(1, -1)
+const fenceForms = {
+  'a tilde fence': () => ['~~~graphql', ...badQuery(), '~~~'],
+  'a fence in a blockquote': () => ['> ```graphql', ...badQuery(), '> ```'].map((line, index) => (index === 0 || index > badQuery().length ? line : `> ${line}`)),
+  'a fence in a nested list item': () => ['- one', '  - two', '', ...['```graphql', ...badQuery(), '```'].map(line => `    ${line}`)],
+  'a fence that is never closed': () => ['```graphql', ...badQuery()],
+}
+for (const [name, lines] of Object.entries(fenceForms)) {
+  test(`${name} is read and its unlisted filter field fails`, () => {
+    const result = checkMarkdown(lines().join('\n') + '\n', 'forms.md', record)
+    assert.equal(result.fences, 1)
+    assert.equal(result.problems.length, 1)
+    assert.ok(result.problems[0].includes('userAgent_nequal'))
+  })
+}
+
+test('a dataset inside an inline or a named fragment under zones fails because the fence hides it', () => {
+  const inline = 'query { viewer { zones(filter: { zoneTag: "z" }) { httpRequestsAdaptiveGroups(limit: 1) { count } ... on Zone { firewallEventsAdaptive(limit: 1) { count } } } } }'
+  const named = 'query { viewer { zones { httpRequestsAdaptiveGroups(limit: 1) { count } ...Datasets } } } fragment Datasets on Zone { firewallEventsAdaptive(filter: { bogus: 1 }) { count } }'
+  for (const query of [inline, named]) {
+    const problems = check(`\`\`\`graphql\n${query}\n\`\`\`\n`)
+    assert.equal(problems.length, 1)
+    assert.ok(problems[0].includes('a fragment inside zones'))
+  }
+})
+
 test('a fence with no Cloudflare dataset fails instead of passing unchecked', () => {
   const problems = check('```graphql\nquery { viewer { __typename } }\n```\n')
   assert.equal(problems.length, 1)
