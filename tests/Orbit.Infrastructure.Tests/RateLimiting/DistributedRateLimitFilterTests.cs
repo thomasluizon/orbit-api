@@ -1,4 +1,5 @@
 using FluentAssertions;
+using System.Globalization;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +13,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using NSubstitute;
@@ -198,11 +200,14 @@ public class DistributedRateLimitFilterTests
         capturedPartitionKey.Should().NotStartWith("refresh:token:");
     }
 
-    [Fact]
-    public async Task CalendarSync_SecondManualRequestIsRejectedBeforeInvokingTheAction()
+    [Theory]
+    [InlineData("2026-01-15T12:02:30.000Z")]
+    [InlineData("2026-01-15T12:04:59.999Z")]
+    public async Task CalendarSync_SecondManualRequestIsRejectedBeforeInvokingTheAction(string instant)
     {
         using var factory = new Orbit.Infrastructure.Tests.Persistence.SqliteOrbitDbContextFactory();
-        var service = new DistributedRateLimitService(factory.Context, TimeProvider.System);
+        var service = new DistributedRateLimitService(factory.Context,
+            new FakeTimeProvider(DateTimeOffset.Parse(instant, CultureInfo.InvariantCulture)));
         var userId = Guid.NewGuid();
         using var provider = new ServiceCollection().AddSingleton<IDistributedRateLimitService>(service)
             .AddSingleton(_authSessionService)
