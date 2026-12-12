@@ -89,7 +89,8 @@ public partial class ProcessUserChatCommandHandler
 
     private bool CheckGrounding(string? text, string location, TurnFactSet facts, ProcessUserChatCommand request, GroundingTurn turn)
     {
-        var violations = GroundednessChecker.Check(text, facts, language: turn.Language, userMessage: request.Message, nameIndex: turn.KnownNames);
+        var violations = GroundednessChecker.Check(text, facts, language: turn.Language, userMessage: request.Message, nameIndex: turn.KnownNames,
+            answerWords: request.AnswerWords);
         foreach (var violation in violations)
         {
             logger.LogWarning("Grounding violation {ViolationKind} {Claim} at {Location} for {UserId} {CorrelationId}; enforced {Enforced}",

@@ -19,7 +19,7 @@ public sealed record PreparedAiBlockAnswer(
     DateTime? AnsweredAtUtc = null, DateOnly? ReservedAllowanceDate = null, bool IsReplay = false,
     bool MessageAllowanceConsumed = false, ModerationResult? ModeratedInput = null, string? SafetyText = null,
     AiChoiceSelection? ChoiceSelection = null, HabitSetupAnswerContext? HabitDraft = null,
-    string? DisplayMessage = null);
+    string? DisplayMessage = null, IReadOnlyList<string>? AnswerWords = null);
 
 public sealed class AiBlockAnswerService(
     IIssuedAiBlockStore store,
@@ -263,7 +263,7 @@ public sealed class AiBlockAnswerService(
                     ? AiChoiceSelection.FromValidatedAnswer(definition, answer) : null, HabitDraft: input.DraftContext,
                 DisplayMessage: definition.Form == AiBlockKinds.Question
                     ? AiQuestionAnswerText.Render(definition.Questions!, answer.Answers!, ChatLocale.Resolve(request.ClientContext, user?.Language))
-                    : null));
+                    : null, AnswerWords: AnswerWords(definition, answer)));
         }, ct);
     }
 
@@ -425,12 +425,21 @@ public sealed class AiBlockAnswerService(
     private static string SafetyText(AiBlockDefinition definition, AiBlockAnswer answer, string message) =>
         definition.Form != AiBlockKinds.Question ? message :
         string.Join("\n", definition.Questions!.Select(question =>
-        {
-            var value = answer.Answers!.Single(value => value.QuestionId == question.Id);
-            var labels = question.Options?.Where(option => value.SelectedIds?.Contains(option.Id) == true)
-                .Select(option => option.Label) ?? [];
-            return question.Prompt + "\n" + string.Join(", ", labels.Append(value.FreeText ?? string.Empty));
-        }));
+            question.Prompt + "\n" + string.Join(", ", QuestionWords(question, answer))));
+
+    private static string[] AnswerWords(AiBlockDefinition definition, AiBlockAnswer answer) =>
+        definition.Form == AiBlockKinds.Question
+            ? [.. definition.Questions!.SelectMany(question => QuestionWords(question, answer))]
+            : [.. definition.Options.Where(option => answer.SelectedIds.Contains(option.Id)).Select(option => option.Label),
+                answer.FreeText ?? string.Empty];
+
+    private static IEnumerable<string> QuestionWords(AiQuestion question, AiBlockAnswer answer)
+    {
+        var value = answer.Answers!.Single(value => value.QuestionId == question.Id);
+        var labels = question.Options?.Where(option => value.SelectedIds?.Contains(option.Id) == true)
+            .Select(option => option.Label) ?? [];
+        return labels.Append(value.FreeText ?? string.Empty);
+    }
 
     private async Task<CrisisLocales> DetectCrisisTurnAsync(Guid userId, string message, CancellationToken ct)
     {

@@ -99,6 +99,19 @@ public class GroundednessCheckerTests
     }
 
     [Theory]
+    [InlineData("The habit \"Morning walk\" is ready.", "Morning walk", true)]
+    [InlineData("A meditacao diaria entrou.", "quero Meditação diária", true)]
+    [InlineData("The habit \"Morning walk\" is ready.", "Morning walking", false)]
+    [InlineData("The habit \"Morning walk\" is ready.", "Morning", false)]
+    [InlineData("The habit \"Evening run\" is ready.", "Morning walk", false)]
+    public void Check_AnswerWords_GroundOnlyTheNamesThatTheyHold(string text, string answer, bool grounded)
+    {
+        var violations = GroundednessChecker.Check(text, TurnFactSet.Empty, ["Meditação diária"], answerWords: [answer]);
+
+        violations.Should().HaveCount(grounded ? 0 : 1);
+    }
+
+    [Theory]
     [InlineData("Hello! How can I help?")]
     [InlineData("Não tenho esses dados disponíveis.")]
     [InlineData("1. Open the menu.\n2. Choose your habit.")]

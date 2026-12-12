@@ -39,6 +39,10 @@ public record ProcessUserChatCommand(
 
     [JsonIgnore]
     public PendingOperationConversation? PendingOperationConversation { get; init; }
+
+    /// <summary>The free text and the selected labels of a card answer. The server reads them from the issued block.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string>? AnswerWords { get; init; }
 }
 
 public record ChatResponse(
@@ -296,7 +300,7 @@ public partial class ProcessUserChatCommandHandler(
                 }
                 return prepared.Crisis != CrisisLocales.None
                     ? HandleCrisisTurnAsync(request with { Message = prepared.Message }, prepared.Crisis, captureMessage: true)
-                    : HandleTurnAsync(request with { Message = prepared.Message }, recording, evalTrace, cancellationToken,
+                    : HandleTurnAsync(request with { Message = prepared.Message, AnswerWords = prepared.AnswerWords }, recording, evalTrace, cancellationToken,
                         prepared.AnsweredAtUtc, choiceContext, prepared.SafetyText);
             }, cancellationToken, (safetyText, token) => ModerateInputAsync(request, token, safetyText, moderationFlags), async (safetyText, token) =>
             {
