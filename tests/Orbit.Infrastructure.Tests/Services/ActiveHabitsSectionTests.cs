@@ -1,9 +1,15 @@
 using System.Globalization;
+using System.Text.Json;
 using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services.Prompts;
 using Orbit.Infrastructure.Services.Prompts.Sections.Dynamic;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Services;
 
@@ -172,6 +178,35 @@ public class ActiveHabitsSectionTests
         lines.Should().Contain(line => line.Contains(placed.Id.ToString()) && line.Contains("(1 of 2)"));
         lines.Should().Contain(line => line.Contains(unplaced.Id.ToString()) && line.Contains("(2 of 2)"));
         lines.Should().Contain(line => line.Contains("the last two are N-1 of N and N of N"));
+    }
+
+    [Fact]
+    public async Task QueryHabits_RepeatedChildren_GetTheSamePlaceAsTheIndex()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var user = User.Create("Reader", "same-place@example.test").Value;
+        Habit Water(string title, Guid? parentId) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            user.Id, title, FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: parentId)).Value;
+        var parent = Water("Water", null);
+        var unplaced = Water("Water - 710ml", parent.Id);
+        var placed = Water("Water - 710ml", parent.Id);
+        placed.SetPosition(0);
+        factory.Context.Users.Add(user);
+        factory.Context.Habits.AddRange(parent, unplaced, placed);
+        await factory.Context.SaveChangesAsync();
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
+        var tool = new QueryHabitsTool(new GenericRepository<Habit>(factory.Context), new GenericRepository<User>(factory.Context),
+            dates, new HabitScheduleLogReader(factory.Context));
+
+        var read = (await tool.ExecuteAsync(JsonDocument.Parse("{}").RootElement, user.Id, default)).EntityName!.Split('\n');
+        var index = _sut.Build(CreateContext(habits: [parent, unplaced, placed])).Split('\n');
+
+        foreach (var (habit, place) in new[] { (placed, "(1 of 2)"), (unplaced, "(2 of 2)") })
+        {
+            index.Should().Contain(line => line.Contains(habit.Id.ToString()) && line.Contains(place));
+            read.Should().Contain(line => line.Contains(habit.Id.ToString()) && line.Contains(place));
+        }
     }
 
     [Fact]
