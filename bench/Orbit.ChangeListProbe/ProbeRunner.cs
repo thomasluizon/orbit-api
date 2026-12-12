@@ -4,25 +4,24 @@ using System.ClientModel;
 using System.Globalization;
 using System.Text.Json;
 using OpenAI.Responses;
-using Orbit.Application.Chat;
 using Orbit.Infrastructure.AI;
 
 namespace Orbit.ChangeListProbe;
 
 /// <summary>
-/// Sends the real declarations of each declaration shape and each client catalog to the provider once, with the eval key,
+/// Sends the real declarations of the change-plan path and each client catalog to the provider once, with the eval key,
 /// and reports the HTTP status, the provider error text, the input tokens and the cost of each call. A dry run reports
 /// the declaration tokens, the schema string size, the depth and the estimate, and makes no call.
 /// </summary>
 internal static class ProbeRunner
 {
-    public const int MaxCalls = 6;
+    public const int MaxCalls = 3;
     public const int MaxOutputTokens = 128;
     public const string KeyVariable = "ORBIT_CHANGE_PROBE_API_KEY";
 
     private sealed record Totals(int Calls, int Failures, decimal Estimate, decimal Cost);
 
-    public static async Task<int> RunAsync(IReadOnlyList<ChangeDeclarationShape> shapes, bool dryRun)
+    public static async Task<int> RunAsync(bool dryRun)
     {
         var model = Environment.GetEnvironmentVariable("ORBIT_CHANGE_PROBE_MODEL") is { Length: > 0 } configured ? configured : "gpt-6-luna";
         var baseUrl = Environment.GetEnvironmentVariable("ORBIT_CHANGE_PROBE_BASE_URL") is { Length: > 0 } url ? url : "https://api.openai.com/v1";
@@ -37,9 +36,8 @@ internal static class ProbeRunner
         Console.WriteLine($"PROBE model={model} mode={(dryRun ? "dry-run" : "live")} max_calls={MaxCalls} max_output_tokens={MaxOutputTokens}");
         Console.WriteLine($"PROBE prices cache_write_per_million_usd={Text(cacheWrite)} output_per_million_usd={Text(output)}");
         var totals = new Totals(0, 0, 0m, 0m);
-        foreach (var shape in shapes)
-            foreach (var catalogClient in ChangeListCatalogs.Clients)
-                totals = await ProbeAsync(await ChangeListCatalogs.BuildAsync(shape, catalogClient), client, model, (cacheWrite, output), totals);
+        foreach (var catalogClient in ChangeListCatalogs.Clients)
+            totals = await ProbeAsync(await ChangeListCatalogs.BuildAsync(true, catalogClient), client, model, (cacheWrite, output), totals);
         Console.WriteLine($"PROBE calls={totals.Calls} failures={totals.Failures} estimate_usd={Text(totals.Estimate)} cost_usd={Text(totals.Cost)}");
         return totals.Failures == 0 ? 0 : 1;
     }
