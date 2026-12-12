@@ -7,6 +7,7 @@ const sha = 'b'.repeat(40)
 const library = '2026-08-26.dahlia'
 const staging = 'https://api-staging.useorbit.org'
 const production = 'https://api.useorbit.org'
+const quick = { budgetMs: 40, intervalMs: 5 }
 
 function health(data, commit = sha, status = 'Healthy') {
   return { status, commit, checks: [{ name: 'stripe-webhook-version', status, description: 'stripe', data }] }
@@ -39,8 +40,8 @@ test('a refused connection names the URL and the cause', async () => {
   const fetchImpl = async () => {
     throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:443') })
   }
-  await assert.rejects(verify(staging, production, sha, fetchImpl), error => {
-    assert.equal(error.message, `${staging}/health/stripe: fetch failed (connect ECONNREFUSED 127.0.0.1:443)`)
+  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), error => {
+    assert.match(error.message, /^https:\/\/api-staging\.useorbit\.org\/health\/stripe: fetch failed \(connect ECONNREFUSED 127\.0\.0\.1:443\) \(attempts=\d+ elapsed=\d+\.\d{3}s\)$/)
     return true
   })
 })
@@ -50,7 +51,7 @@ test('a refused connection on the endpoint side names the endpoint URL', async (
     if (url === `${production}/health/stripe`) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
     return Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }))
   }
-  await assert.rejects(verify(staging, production, sha, fetchImpl), error => {
+  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), error => {
     assert.equal(error.message, `${production}/health/stripe: The operation was aborted due to timeout`)
     return true
   })
@@ -60,7 +61,7 @@ test('a body that is not JSON names the URL and the HTTP status', async () => {
   const fetchImpl = async url => url === `${production}/health/stripe`
     ? new Response('<!DOCTYPE html><title>Bad gateway</title>', { status: 502, headers: { 'content-type': 'text/html' } })
     : Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }))
-  await assert.rejects(verify(staging, production, sha, fetchImpl), error => {
+  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), error => {
     const prefix = `${production}/health/stripe: HTTP 502 body is not JSON: `
     assert.equal(error.message.slice(0, prefix.length), prefix)
     assert.ok(error.message.length > prefix.length, error.message)
@@ -94,15 +95,21 @@ test('the same URL reads once and checks its own endpoints after a deploy', asyn
 })
 
 test('the library side must serve the released commit', async () => {
-  const { fetchImpl } = server({
-    [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'd'.repeat(40)),
-  })
-  await assert.rejects(verify(staging, staging, sha, fetchImpl), /not b{40}/)
+  const { fetchImpl } = server({ [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, 'd'.repeat(40)) })
+  await assert.rejects(verify(staging, staging, sha, fetchImpl, quick), /not b{40} \(attempts=\d+ elapsed=\d+\.\d{3}s\)$/)
+})
+
+test('the library side polls past an old instance, a failed read and a missing route until the released commit answers', async () => {
+  const body = commit => Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }, commit))
+  const answers = [() => { throw new TypeError('fetch failed') }, () => new Response('Not Found', { status: 404 }), () => body('a'.repeat(40)), () => body(sha)]
+  let calls = 0
+  assert.match((await verify(staging, staging, sha, async () => answers[calls++](), { budgetMs: 5000, intervalMs: 1 })).message, /accepts/)
+  assert.equal(calls, 4)
 })
 
 test('the library side must serve the route', async () => {
   const { fetchImpl } = server({})
-  await assert.rejects(verify(staging, production, sha, fetchImpl), /is missing; the released build must serve it/)
+  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), /is missing; the released build must serve it/)
 })
 
 test('a production build without the route only warns before the deploy', async () => {
@@ -133,12 +140,12 @@ test('a line break that came from a health response cannot start a second log li
     { failed: true, routes: { [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, forged) } },
   ]
   for (const { failed, routes } of cases) {
-    const result = await outcome(staging, staging, sha, server(routes).fetchImpl)
+    const result = await outcome(staging, staging, sha, server(routes).fetchImpl, quick)
     assert.equal(result.failed, failed)
     assert.doesNotMatch(result.line, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/)
     assert.ok(result.line.includes('2026-02-25.clover\\u000d\\u000a::error::forged\\u2028'), result.line)
   }
-  const body = await outcome(staging, staging, sha, async () => new Response('\n::error::forged', { status: 502 }))
+  const body = await outcome(staging, staging, sha, async () => new Response('\n::error::forged', { status: 502 }), quick)
   assert.equal(body.failed, true)
   assert.doesNotMatch(body.line, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/)
 })
